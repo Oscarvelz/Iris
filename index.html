@@ -77,9 +77,12 @@ h2{font-size:19px;margin:22px 0 10px;letter-spacing:-.2px}
 .tile{position:relative;aspect-ratio:1;border-radius:12px;overflow:hidden;background:var(--bg2);cursor:pointer;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .tile img{width:100%;height:100%;object-fit:cover;display:block;opacity:0;transition:opacity .3s,transform .25s}
 .tile img.ld{opacity:1}
+.tile img.now{transition:transform .25s} /* already in memory: no fade, it is simply there */
 @media(hover:hover){.tile:hover img{transform:scale(1.04)}}
 button,.tile,.chip{touch-action:manipulation}
 .tile{content-visibility:auto;contain-intrinsic-size:auto 120px}
+.vgrid{display:block;position:relative;contain:layout style}
+.vgrid .tile{position:absolute;aspect-ratio:auto;content-visibility:visible;contain:strict}
 .tile .badge{position:absolute;left:6px;top:6px;padding:2px 7px;border-radius:8px;font-size:11px;font-weight:700;background:rgba(0,0,0,.7)}
 .tile .badge.best{background:linear-gradient(120deg,#ffcf5a,#ff8a3d);color:#1a1000}
 .tile .num{position:absolute;right:6px;bottom:6px;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:800;background:var(--grad)}
@@ -286,6 +289,11 @@ main::-webkit-scrollbar-thumb{background:rgba(var(--a1rgb),.4);border-radius:99p
 #selbar{background:rgba(22,22,34,.92);backdrop-filter:blur(16px) saturate(1.35);-webkit-backdrop-filter:blur(16px) saturate(1.35);box-shadow:0 18px 48px rgba(0,0,0,.6),0 0 0 1px rgba(var(--a1rgb),.12)}
 .step{box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
 
+/* On touch screens nothing blurs what is behind it (3.08): every live blur is recomputed by the phone's
+   GPU on every frame of a scroll — one per badge in Clean, a full-screen one under every sheet. The
+   surfaces are a touch more opaque instead; on a desktop they keep the glass. */
+@media (hover:none){.pill,.tile .badge,.scrim,#viewer .nv,.toast,#selbar{backdrop-filter:none;-webkit-backdrop-filter:none}.scrim{background:rgba(3,3,9,.88)}.pill{background:rgba(20,20,32,.92)}.toast,#selbar{background:rgba(24,24,37,.98)}}
+
 /* —— Skin 2.53 · bloom (CSS only) —— Oscar's direction: subtle animations that
    make the app bloom — nothing exaggerated, everything moderate. Every motion
    below lives inside the no-preference media query: under reduced-motion the
@@ -296,12 +304,13 @@ main::-webkit-scrollbar-thumb{background:rgba(var(--a1rgb),.4);border-radius:99p
   @keyframes pop{0%{transform:scale(.92)}60%{transform:scale(1.04)}}
   @keyframes bloomIn{0%{transform:scale(.8);opacity:.4}55%{transform:scale(1.12)}}
   @keyframes sheen{0%{transform:translateX(-130%) skewX(-18deg)}55%,100%{transform:translateX(240%) skewX(-18deg)}}
-  @keyframes shimmer{from{background-position:200% 0}to{background-position:-100% 0}}
-  .btn.pri::after{content:"";position:absolute;top:0;bottom:0;width:45%;left:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.16),transparent);transform:translateX(-130%) skewX(-18deg);animation:sheen 5.5s ease-in-out infinite;pointer-events:none}
+  @keyframes shimmer{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+  .btn.pri::after{content:"";position:absolute;top:0;bottom:0;width:45%;left:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.16),transparent);transform:translateX(-130%) skewX(-18deg);animation:sheen 5.5s ease-in-out 3;pointer-events:none}
   .nav button.on svg{animation:bloomIn .45s cubic-bezier(.2,.9,.3,1)}
   .chip.on{animation:pop .28s cubic-bezier(.2,.9,.3,1)}
   .tile:active img{transform:scale(.965)}
-  .progress>div{background-image:linear-gradient(120deg,var(--a1),var(--a2)),linear-gradient(100deg,transparent 30%,rgba(255,255,255,.35) 50%,transparent 70%);background-size:100% 100%,220% 100%;animation:shimmer 2.4s linear infinite}
+  .progress>div{position:relative;overflow:hidden}
+  .progress>div::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.35) 50%,transparent 70%);animation:shimmer 2.4s linear infinite}
   .ob h1,.ob .sub{animation:rise .55s cubic-bezier(.2,.9,.3,1) both}
   .ob .step{animation:rise .55s cubic-bezier(.2,.9,.3,1) both}
   .ob .step:nth-child(1){animation-delay:.06s}.ob .step:nth-child(2){animation-delay:.14s}.ob .step:nth-child(3){animation-delay:.22s}.ob .step:nth-child(4){animation-delay:.30s}
@@ -484,6 +493,10 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const h = (tag, attrs = {}, ...kids) => { const e = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) { if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (v !== false && v != null) e.setAttribute(k, v === true ? '' : v); } for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(c)); return e; };
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/* Long sums run in slices (3.08): work for a few milliseconds, then hand the thread back so
+   scrolling and taps are answered in between. While a finger is moving the rests get longer. */
+const slicer = (ms = 7) => { let t = performance.now(); return { due: () => performance.now() - t >= ms, async rest() { if (performance.now() - lastTouch < 400) await sleep(14); else await breathe(); t = performance.now(); } }; };
+const breathe = (() => { const c = new MessageChannel(), q = []; c.port1.onmessage = () => q.shift()?.(); return () => new Promise((r) => { q.push(r); c.port2.postMessage(0); }); })(); // a turn of the event loop without setTimeout's 4 ms toll
 const fmtMB = (b) => b > 1e9 ? (b / 1e9).toFixed(1) + ' GB' : (b / 1e6).toFixed(b > 1e8 ? 0 : 1) + ' MB';
 const fmtN = (n) => n.toLocaleString();
 const fmtAgo = (t) => { const m = Math.round((Date.now() - t) / 6e4); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago'; };
@@ -491,11 +504,11 @@ const fmtDur = (s) => { if (!isFinite(s)) return '…'; if (s < 90) return Math.
 let toastT; function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), ms); }
 
 /* ---------------- Diagnostics log (Library → Diagnostics → Copy report) ---------------- */
-const VER = 'Iris 3.07';
+const VER = 'Iris 3.08';
 const Log = {
   lines: [], restored: 0, t0: Date.now(),
   add(lv, ...a) { const msg = a.map((x) => x instanceof Error ? (x.name + ': ' + x.message) : typeof x === 'object' ? (() => { try { return JSON.stringify(x); } catch { return String(x); } })() : String(x)).join(' ').slice(0, 400);
-    const t = ((Date.now() - this.t0) / 1000).toFixed(1).padStart(7); this.lines.push(`${t}s ${lv} ${msg}`); if (this.lines.length > 400) { this.lines.splice(0, 100); this.restored = Math.max(0, this.restored - 100); } this.persist(); },
+    const t = ((Date.now() - this.t0) / 1000).toFixed(1).padStart(7); this.lines.push(`${t}s ${lv} ${msg}`); if (this.lines.length > 400) { this.lines.splice(0, 100); this.restored = Math.max(0, this.restored - 100); } if (lv === 'ERR') this.persist(); else if (!this._pT) this._pT = setTimeout(() => this.persist(), 700); }, // errors reach storage at once; the rest is written in one go (3.08): localStorage is synchronous, and a folder check logs hundreds of lines
   // The log is the only witness when the page dies (P-6): its tail is kept in localStorage as
   // lines are added — bounded (the newest 120 lines) and cheap — and restored at the next
   // launch, so a crash or an OOM kill still leaves a trace Copy report can carry. Restored
@@ -503,7 +516,7 @@ const Log = {
   // so this session's report can carry them, but persist() never writes them back — a
   // session persists only its OWN lines, so markers can never nest and old lines are never
   // relabelled as a newer session's.
-  persist() { try { localStorage.setItem('iris-log', JSON.stringify({ at: new Date().toISOString(), lines: this.lines.slice(this.restored).slice(-120) })); } catch {} },
+  persist() { clearTimeout(this._pT); this._pT = 0; try { localStorage.setItem('iris-log', JSON.stringify({ at: new Date().toISOString(), lines: this.lines.slice(this.restored).slice(-120) })); } catch {} },
   async report() {
     let est = {}; try { est = await navigator.storage.estimate(); } catch {}
     let gpu = 'none'; try { const a = await navigator.gpu?.requestAdapter(); gpu = a ? 'yes ' + (a.info?.vendor || '') + ' ' + (a.info?.architecture || '') : 'no adapter'; } catch (e) { gpu = 'err ' + e.message; }
@@ -515,7 +528,8 @@ const Log = {
 };
 for (const lv of ['error', 'warn']) { const o = console[lv].bind(console); console[lv] = (...a) => { Log.add(lv === 'error' ? 'ERR' : 'warn', ...a); o(...a); }; }
 let lastCrashToast = 0;
-addEventListener('error', (e) => { Log.add('ERR', 'uncaught', e.message, (e.filename || '').split('/').pop() + ':' + e.lineno); });
+addEventListener('pagehide', () => { if (Log._pT) Log.persist(); if (DB.db) Backup.flushNotes(); }); document.addEventListener('visibilitychange', () => { if (document.hidden && Log._pT) Log.persist(); });
+addEventListener('error', (e) => { if (/^ResizeObserver loop/.test(e.message || '')) return; Log.add('ERR', 'uncaught', e.message, (e.filename || '').split('/').pop() + ':' + e.lineno); });
 addEventListener('unhandledrejection', (e) => { Log.add('ERR', 'unhandled', e.reason); if (Date.now() - lastCrashToast > 8000) { lastCrashToast = Date.now(); toast('Something went wrong: ' + (e.reason?.message || e.reason) + '. Library → Diagnostics has details.', 6000); } });
 /* P-6 restore: whatever the previous session logged before it ended — cleanly or by dying —
    comes back at the head of this session's log, under a marker that says it is not this launch. */
@@ -552,7 +566,13 @@ const DB = {
   // and resolves true on completion.
   put(store, key, val, gen) { return new Promise((res, rej) => { if (gen === undefined) { const t = this.tx([store], 'readwrite'); t.objectStore(store).put(val, key); t.oncomplete = () => res(true); t.onerror = () => rej(t.error); return; } const t = this.tx([store, 'kv'], 'readwrite'); let out = false; const q = t.objectStore('kv').get('indexGen'); q.onsuccess = () => { const cur = q.result == null ? null : q.result; if (cur === gen) { out = true; t.objectStore(store).put(val, key); } else if (gen === null && cur !== null) out = 'unjudged'; }; t.oncomplete = () => res(out); t.onerror = () => rej(t.error); }); },
   del(store, key, gen) { return new Promise((res, rej) => { if (gen === undefined) { const t = this.tx([store], 'readwrite'); t.objectStore(store).delete(key); t.oncomplete = () => res(true); t.onerror = () => rej(t.error); return; } const t = this.tx([store, 'kv'], 'readwrite'); let out = false; const q = t.objectStore('kv').get('indexGen'); q.onsuccess = () => { const cur = q.result == null ? null : q.result; if (cur === gen) { out = true; t.objectStore(store).delete(key); } else if (gen === null && cur !== null) out = 'unjudged'; }; t.oncomplete = () => res(out); t.onerror = () => rej(t.error); }); },
-  all(store) { return new Promise((res, rej) => { const out = []; const q = this.tx([store]).objectStore(store).openCursor(); q.onsuccess = () => { const c = q.result; if (c) { out.push([c.key, c.value]); c.continue(); } else res(out); }; q.onerror = () => rej(q.error); }); },
+  /* One transaction read in blocks (3.08): a cursor costs one main-thread event per record, so a
+     big library spent seconds just being opened. fn gets each block as [key, value] pairs. */
+  _blocks(t, store, fn, size = 600) { const o = t.objectStore(store); const next = (range) => { let ks = null, vs = null; const land = () => { if (!ks || !vs) return; if (ks.length === size) next(IDBKeyRange.lowerBound(ks[ks.length - 1], true)); fn(ks.map((k, i) => [k, vs[i]])); }; const a = o.getAllKeys(range, size), b = o.getAll(range, size); a.onsuccess = () => { ks = a.result; land(); }; b.onsuccess = () => { vs = b.result; land(); }; }; next(null); },
+  each(store, fn, size) { return new Promise((res, rej) => { const t = this.tx([store]); this._blocks(t, store, fn, size); t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('the index read was interrupted')); }); },
+  async all(store) { const out = []; await this.each(store, (b) => { for (const p of b) out.push(p); }); return out; },
+  /* Many thumbnails in one transaction (3.08), in the order asked. */
+  many(store, keys) { return new Promise((res, rej) => { const out = new Array(keys.length); const t = this.tx([store]); const o = t.objectStore(store); keys.forEach((k, i) => { const q = o.get(k); q.onsuccess = () => { out[i] = q.result; }; }); t.oncomplete = () => res(out); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error || new Error('the index read was interrupted')); }); },
   // With a generation given, the save carries its own fence (R8-DS1): the
   // generation is read and the three puts are issued inside ONE readwrite
   // transaction — an erase is itself one transaction (DB.clear), so it
@@ -736,7 +756,7 @@ const DB = {
   // wholly before it or wholly after it, never between its passes. Backup.export reads
   // through this, so a finished backup can neither miss a photo that existed
   // throughout nor resurrect one that was deleted while the file was being built.
-  snapshot() { return new Promise((res, rej) => { const out = { meta: [], vecs: [], colls: [] }; const t = this.tx(['meta', 'vecs', 'colls']); for (const s of ['meta', 'vecs', 'colls']) { const q = t.objectStore(s).openCursor(); q.onsuccess = () => { const c = q.result; if (c) { out[s].push([c.key, c.value]); c.continue(); } }; } t.oncomplete = () => res(out); t.onerror = () => rej(t.error); }); },
+  snapshot() { return new Promise((res, rej) => { const out = { meta: [], vecs: [], colls: [] }; const t = this.tx(['meta', 'vecs', 'colls']); for (const s of ['meta', 'vecs', 'colls']) this._blocks(t, s, (b) => { for (const p of b) out[s].push(p); }); t.oncomplete = () => res(out); t.onerror = () => rej(t.error); }); },
   // Read-modify-write inside ONE readwrite transaction (R5-DS1): two tabs merging into
   // the same stored set used to race as read → add → write across separate awaits, and
   // the later write clobbered the earlier tab's item out of the durable value. Inside a
@@ -748,6 +768,9 @@ const DB = {
   // consumption noted into a fresh index's trace for a record that no longer lives
   // there is a false durable claim, and it is withdrawn with the same serialisation
   // discipline the note itself was written under.
+  /* A batch of adoption notes and their freshness counter in one transaction, fenced by the index
+     generation read inside it (3.08): notes gathered before an erase never land in the world after it. */
+  noteMany(ids, gen, cap = 25000) { return new Promise((res, rej) => { const t = this.tx(['kv'], 'readwrite'); const o = t.objectStore('kv'); let out = false; const g = o.get('indexGen'); g.onsuccess = () => { const cur = g.result == null ? null : g.result; if (gen != null && cur !== gen) return; const q = o.get('adoptedFrom'), c = o.get('adoptedFromN'); q.onsuccess = () => { const s = new Set(Array.isArray(q.result) ? q.result.filter((x) => typeof x === 'string') : []); for (const id of ids) s.add(id); o.put([...s].slice(-cap), 'adoptedFrom'); }; c.onsuccess = () => { o.put((typeof c.result === 'number' ? c.result : 0) + ids.length, 'adoptedFromN'); out = true; }; }; t.oncomplete = () => res(out); t.onerror = () => rej(t.error); }); },
   unmergeSet(store, key, item) { return new Promise((res, rej) => { const t = this.tx([store], 'readwrite'); const o = t.objectStore(store); const q = o.get(key); q.onsuccess = () => { const a = Array.isArray(q.result) ? q.result.filter((x) => typeof x === 'string') : []; const i = a.indexOf(item); if (i >= 0) { a.splice(i, 1); o.put(a, key); } }; t.oncomplete = res; t.onerror = () => rej(t.error); }); },
   // Claiming the index generation (R7-D1): boot's mint used to be a plain put
   // followed by a re-read — two tabs first-booting the same virgin store could
@@ -1256,14 +1279,14 @@ const Backup = {
     for (const m of L.meta.values()) { if (!vecIds.has(m.id) || !m.name || !m.fromBak) continue; seen.add(m.id); for (const k of [`p:${(m.path || []).join('/')}/${m.name}:${m.size}`, `n:${m.name}:${m.size}`]) { if (!this.pool.has(k)) this.pool.set(k, []); this.pool.get(k).push(m); } }
     this.left = seen.size;
   },
-  consume(m) { if (!this.pool) return; for (const list of this.pool.values()) { const i = list.indexOf(m); if (i >= 0) list.splice(i, 1); } if (--this.left <= 0) { this.on = false; DB.put('kv', 'adoptPool', false); } },
+  consume(m) { if (!this.pool) return; for (const k of [`p:${(m.path || []).join('/')}/${m.name}:${m.size}`, `n:${m.name}:${m.size}`]) { const list = this.pool.get(k); const i = list ? list.indexOf(m) : -1; if (i >= 0) list.splice(i, 1); } if (--this.left <= 0) { this.on = false; DB.put('kv', 'adoptPool', false); } },
   // The durable trace of candidates adoption has already consumed on this device
   // (R3-D2): a Set of candidate ids in kv, capped like the dismissed-groups set. A
   // re-restore consults it and never writes a consumed candidate back — the adopted
   // photo already lives here under this device's own id, and the backup entry would
   // return as a phantom duplicate on the old device's (nonexistent) folder. A device
   // that never adopted has no trace and restores everything, exactly as before.
-  async adoptedIds(fresh = false) { if (this._adopted && !fresh) return this._adopted; let a = null; try { a = await DB.get('kv', 'adoptedFrom'); } catch {} this._adopted = new Set(Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []); return this._adopted; },
+  async adoptedIds(fresh = false) { if (this._adopted && !fresh) return this._adopted; await this.flushNotes(); let a = null; try { a = await DB.get('kv', 'adoptedFrom'); } catch {} this._adopted = new Set(Array.isArray(a) ? a.filter((x) => typeof x === 'string') : []); return this._adopted; },
   // noteConsumed is best-effort: a trace that fails to persist must never fail a swap
   // that already landed. The set is re-read from the store first (R4-D5): a note written
   // from a stale session cache would clobber another tab's consumptions wholesale.
@@ -1273,7 +1296,14 @@ const Backup = {
   // lands as a merge INSIDE one readwrite transaction (DB.mergeSet), where IndexedDB
   // serialises the tabs itself and no interleaving can lose either id. The read-modify-
   // write below remains only for a store that predates the merge primitive.
-  async noteConsumed(id) { try { if (typeof DB.mergeSet === 'function') { await DB.mergeSet('kv', 'adoptedFrom', id); if (this._adopted) this._adopted.add(id); } else { const s = await this.adoptedIds(true); if (s.has(id)) return; s.add(id); await DB.put('kv', 'adoptedFrom', [...s].slice(-25000)); } try { const n = await DB.get('kv', 'adoptedFromN'); await DB.put('kv', 'adoptedFromN', (typeof n === 'number' ? n : 0) + 1); } catch {} } catch {} }, // the note also bumps the trace's freshness counter (R6-D11): a restore in flight elsewhere watches the number — cheap — and re-reads the full trace only when it has moved, instead of cloning the whole trace per entry
+  /* The note also bumps the trace's freshness counter (R6-D11): a restore in flight elsewhere watches the
+     number — cheap — and re-reads the full trace only when it has moved. Notes land in batches (3.08):
+     each one used to read and rewrite the whole trace, so every adopted photo cost more than the last.
+     A crash can lose the last few; the restore's own backstop (same name, size and vector already
+     standing under this device's id) still recognises those photos. */
+  notes: [], _nT: 0,
+  async noteConsumed(id) { if (this._adopted) this._adopted.add(id); this.notes.push(id); if (this.notes.length >= 50) await this.flushNotes(); else if (!this._nT) this._nT = setTimeout(() => this.flushNotes(), 1500); },
+  async flushNotes() { clearTimeout(this._nT); this._nT = 0; if (!this.notes.length) return; const ids = this.notes; this.notes = []; try { await DB.noteMany(ids, typeof Indexer !== 'undefined' ? Indexer.gen : undefined); } catch (e) { Log.add('warn', 'adoption notes did not save', ids.length, e?.message || String(e)); } },
   // A collection is restored only in a shape its consumers can survive (R4-D4): the
   // envelope check alone let a 'set' with no ids array (collMembers filters it) and a
   // 'smart' with no numeric z (openColl prints it with toFixed) be installed durably,
@@ -1297,7 +1327,7 @@ const Backup = {
   // 'unjudged' answer — this tab held no token and one appeared in the gap — is re-asked
   // through the fence and retried once under the judged token, in the put's own chain,
   // since disarm's callers do not await it.
-  disarm() { if (!this.on) return; this.on = false; this.pool = null; this.left = 0; const gen = typeof Indexer !== 'undefined' ? Indexer.gen : undefined; const pw = DB.put('kv', 'adoptPool', false, gen); if (pw && typeof pw.then === 'function') pw.then(async (r) => { if (r === 'unjudged' && typeof Indexer !== 'undefined' && typeof Indexer.genMoved === 'function' && !(await Indexer.genMoved())) { const p2 = DB.put('kv', 'adoptPool', false, Indexer.gen); if (p2 && p2.catch) p2.catch(() => {}); } }).catch(() => {}); Log.add('info', 'backup adoption window closed'); },
+  disarm() { this.flushNotes(); if (!this.on) return; this.on = false; this.pool = null; this.left = 0; const gen = typeof Indexer !== 'undefined' ? Indexer.gen : undefined; const pw = DB.put('kv', 'adoptPool', false, gen); if (pw && typeof pw.then === 'function') pw.then(async (r) => { if (r === 'unjudged' && typeof Indexer !== 'undefined' && typeof Indexer.genMoved === 'function' && !(await Indexer.genMoved())) { const p2 = DB.put('kv', 'adoptPool', false, Indexer.gen); if (p2 && p2.catch) p2.catch(() => {}); } }).catch(() => {}); Log.add('info', 'backup adoption window closed'); },
   /** spec: {id, name, path, folder, src, file?, getFile?, session?} → true when a backup record was adopted under spec.id. */
   async adopt(spec) {
     if (!this.on) return false;
@@ -1309,7 +1339,7 @@ const Backup = {
       // fresh index the erase created. The swap refuses, like every other writer.
       const genGone = async () => typeof Indexer !== 'undefined' && typeof Indexer.genMoved === 'function' && await Indexer.genMoved();
       if (await genGone()) { Log.add('warn', 'adoption stopped: the index was erased in another tab', spec.name); return false; }
-      const file = spec.file ?? (spec.getFile ? await spec.getFile() : null); if (!file) return false;
+      const file = spec.file ?? spec.stat ?? (spec.getFile ? await spec.getFile() : null); if (!file) return false; // stat: name, size and date straight from the folder listing (3.08) — matching never needs the photo's bytes, and in the shell every original used to be read whole just to learn its size
       const pk = `p:${(spec.path || []).join('/')}/${spec.name}:${file.size}`, nk = `n:${spec.name}:${file.size}`;
       // Strongest evidence first: a record whose mtime matches the file's exactly wins. On
       // EVERY key, a record whose known mtime DISAGREES with the file's is vetoed — no key
@@ -1356,14 +1386,14 @@ const Backup = {
       // fence is L membership, and the trace write used to sit between the landed swap
       // and this line — a folder removal inside that one-await window let the scoped
       // sweep eat a just-adopted record as an "orphan" while adopt reported success.
-      L.meta.delete(cand.id); L.add(m, new Float32Array(buf)); L.rebuild();
+      L.swap(cand.id, m, new Float32Array(buf));
       await this.noteConsumed(cand.id); // the durable trace a future re-restore consults (R3-D2)
       // One last look before the collection rewrites ride on this adoption (R6-D5):
       // an erase landing while the consumption was being noted has already taken the
       // adopted record with its clear — what remains is to withdraw the note, so the
       // fresh index's trace never claims a candidate was consumed into a record that
       // does not live there, and to write nothing more from this tab.
-      if (await genGone()) { try { if (typeof DB.unmergeSet === 'function') await DB.unmergeSet('kv', 'adoptedFrom', cand.id); else { const s = await this.adoptedIds(true); if (s.delete(cand.id)) await DB.put('kv', 'adoptedFrom', [...s].slice(-25000)); } if (this._adopted) this._adopted.delete(cand.id); try { const n = await DB.get('kv', 'adoptedFromN'); await DB.put('kv', 'adoptedFromN', (typeof n === 'number' ? n : 0) + 1); } catch {} } catch {} try { await DB.removeItems([m.id]); } catch {} Log.add('warn', 'adoption undone at its last step: the index was erased in another tab', spec.name); if (typeof indexGone === 'function') indexGone(); return false; }
+      if (await genGone()) { this.notes = this.notes.filter((x) => x !== cand.id); try { if (typeof DB.unmergeSet === 'function') await DB.unmergeSet('kv', 'adoptedFrom', cand.id); else { const s = await this.adoptedIds(true); if (s.delete(cand.id)) await DB.put('kv', 'adoptedFrom', [...s].slice(-25000)); } if (this._adopted) this._adopted.delete(cand.id); try { const n = await DB.get('kv', 'adoptedFromN'); await DB.put('kv', 'adoptedFromN', (typeof n === 'number' ? n : 0) + 1); } catch {} } catch {} try { await DB.removeItems([m.id]); } catch {} Log.add('warn', 'adoption undone at its last step: the index was erased in another tab', spec.name); if (typeof indexGone === 'function') indexGone(); return false; }
       // The collection rewrite writes with the same discipline as the rest of
       // this function (R7-D5): a copy is put first, awaited, and memory commits
       // only when the put lands. The old line mutated memory first and fired
@@ -1378,7 +1408,7 @@ const Backup = {
       if (typeof Sugg !== 'undefined') Sugg.cache = null;
       if (spec.session) L.session.set(m.id, file);
       ThumbFix.add(m.id, spec.getFile ?? (async () => file));
-      Log.add('info', 'adopted from backup', spec.name);
+      this.nAdopted = (this.nAdopted || 0) + 1; if (this.nAdopted <= 3 || this.nAdopted % 250 === 0) Log.add('info', 'adopted from backup', this.nAdopted, spec.name);
       return true;
     } catch (e) { Log.add('warn', 'adopt failed', spec.name, e.message); return false; }
   },
@@ -1412,7 +1442,7 @@ const ThumbFix = {
   add(id, getFile) { if (getFile && !this.halted) { this.q.push({ id, getFile }); this.run(); } },
   async run() { if (this.busy) return; this.busy = true; let any = false; while (this.q.length) { const { id, getFile } = this.q.shift(); try { const p = await Prep.run(await getFile(), id); if (this.halted) break; // told while this decode was parked: the thumbnail is never written into a store this tab no longer owns (R6-D6)
         if (typeof Indexer !== 'undefined' && typeof Indexer.genMoved === 'function' && await Indexer.genMoved()) { this.halted = true; this.q.length = 0; Log.add('warn', 'thumbnail fixing stopped: the index was erased in another tab'); break; } // the generation fence at this write too — and the write itself is a single transaction with its existence + generation reads (DB.putThumbIfLive), so not even an erase landing in the old read→write gap can leave an orphan thumbnail in a cleared store (R7-DS1)
-        if (p?.thumb) { const wrote = await DB.putThumbIfLive(id, p.thumb, typeof Indexer !== 'undefined' ? Indexer.gen : undefined); if (wrote) { this.fails.delete(id); any = true; } else this.noteFail(id, 'the thumbnail could not be saved'); } else this.noteFail(id, Prep.lastErr || 'the photo could not be decoded'); } catch (e) { this.noteFail(id, e?.message || String(e)); } } this.busy = false; if (any) UI.refreshLight(); },
+        if (p?.thumb) { const wrote = await DB.putThumbIfLive(id, p.thumb, typeof Indexer !== 'undefined' ? Indexer.gen : undefined); if (wrote) { this.fails.delete(id); any = true; Thumbs.fresh(id); } else this.noteFail(id, 'the thumbnail could not be saved'); } else this.noteFail(id, Prep.lastErr || 'the photo could not be decoded'); } catch (e) { this.noteFail(id, e?.message || String(e)); } } this.busy = false; if (any) UI.refreshSoon(); },
   // The failure doctrine, stated once (R10-D3): a failure that THROWS was
   // always counted, spoken and re-offered under the limit — but two failure
   // shapes never throw. Prep.run can RESOLVE null (the decoder gave the
@@ -1437,26 +1467,77 @@ const L = {
   colls: new Map(),     // id -> collection
   session: new Map(),   // id -> File (for picked files this session)
   ver: 0,               // world stamp: moves ONLY when a standing record's vector is replaced in place (add on an existing id) or the matrix is rebuilt — the two moves that silently rewrite the world under a long compute. Plain appends leave every captured row valid, so they never move it (R4-I2)
+  rev: 0,               // moves on ANY change a list on screen could show: a record in or out, a status, a vector. The memos below live exactly as long as it stands still (3.08)
+  touch() { this.rev++; },
+  reserve(n) { if (n * DIM > this.mat.length) { const m = new Float32Array(Math.ceil(n * 1.1 + 256) * DIM); m.set(this.mat.subarray(0, this.ids.length * DIM)); this.mat = m; } },
   add(m, vec) {
+    this.rev++;
     if (this.rows.has(m.id)) { this.meta.set(m.id, m); this.mat.set(vec, this.rows.get(m.id) * DIM); this.ver++; return; }
     const r = this.ids.length;
     if ((r + 1) * DIM > this.mat.length) { const n = new Float32Array(this.mat.length * 2); n.set(this.mat); this.mat = n; }
     this.mat.set(vec, r * DIM); this.ids.push(m.id); this.rows.set(m.id, r); this.meta.set(m.id, m);
   },
-  rebuild() { // compact after removals
-    const ids = this.ids.filter((id) => this.meta.has(id)); const n = new Float32Array(Math.max(1024, ids.length * 2) * DIM);
-    ids.forEach((id, i) => n.set(this.mat.subarray(this.rows.get(id) * DIM, this.rows.get(id) * DIM + DIM), i * DIM));
-    this.mat = n; this.ids = ids; this.rows = new Map(ids.map((id, i) => [id, i])); this.ver++;
+  /* Compact after removals, in place (3.08): it used to allocate and copy a second matrix twice the
+     library's size on every call. Rows before the first hole do not move at all. */
+  rebuild() {
+    const old = this.ids, ids = [], M = this.mat; let w = 0;
+    for (let r = 0; r < old.length; r++) { const id = old[r]; if (!this.meta.has(id)) { this.rows.delete(id); continue; } if (w !== r) { M.copyWithin(w * DIM, r * DIM, r * DIM + DIM); this.rows.set(id, w); } ids.push(id); w++; }
+    this.ids = ids; this.ver++; this.rev++;
+  },
+  /* A record that takes over another's seat — backup adoption (3.08). Same row, new id: nothing is
+     copied. The old way (delete + add + rebuild) moved the whole matrix once per adopted photo. */
+  swap(oldId, m, vec) {
+    const r = this.rows.get(oldId);
+    if (r === undefined || this.rows.has(m.id)) { this.meta.delete(oldId); this.add(m, vec); this.rebuild(); return; }
+    this.meta.delete(oldId); this.rows.delete(oldId); this.ids[r] = m.id; this.rows.set(m.id, r); this.meta.set(m.id, m); this.mat.set(vec, r * DIM); this.ver++; this.rev++;
   },
   vec(id) { const r = this.rows.get(id); return this.mat.subarray(r * DIM, r * DIM + DIM); },
   get count() { return this.ids.length; },
-  live() { return this.ids.filter((id) => this.meta.get(id)?.status !== 'trash'); },
+  _memo(k, make) { const m = this['_' + k]; if (m && m.rev === this.rev && m.n === this.ids.length && m.s === this.meta.size) return m.v; const v = make(); this['_' + k] = { rev: this.rev, n: this.ids.length, s: this.meta.size, v }; return v; },
+  _live() { return this._memo('liveM', () => this.ids.filter((id) => this.meta.get(id)?.status !== 'trash')); },
+  live() { return this._live().slice(); }, // callers sort and trim their copy
+  get liveN() { return this._live().length; },
+  trash() { return this._memo('trashM', () => this.ids.filter((id) => this.meta.get(id)?.status === 'trash')); },
+  recent() { return this._memo('recentM', () => byTime(this._live(), -1)); }, // newest first; a shared list — never mutate it
 };
+function byTime(ids, dir = 1) { const n = ids.length, t = new Float64Array(n), ix = new Array(n); for (let i = 0; i < n; i++) { t[i] = L.meta.get(ids[i])?.mtime || 0; ix[i] = i; } ix.sort((a, b) => dir * (t[a] - t[b]) || a - b); return ix.map((i) => ids[i]); }
 const dot = (a, b) => { let s = 0; for (let i = 0; i < DIM; i++) s += a[i] * b[i]; return s; };
 function norm(v) { let s = 0; for (let i = 0; i < v.length; i++) s += v[i] * v[i]; s = Math.sqrt(s) || 1; const o = new Float32Array(v.length); for (let i = 0; i < v.length; i++) o[i] = v[i] / s; return o; }
-function scoreAll(q, ids = L.ids) { const out = new Float32Array(ids.length); const M = L.mat; for (let k = 0; k < ids.length; k++) { const o = L.rows.get(ids[k]) * DIM; let s = 0; for (let i = 0; i < DIM; i++) s += M[o + i] * q[i]; out[k] = s; } return out; }
-function topK(ids, scores, k) { const idx = [...scores.keys()]; idx.sort((a, b) => scores[b] - scores[a]); return idx.slice(0, k).map((i) => ({ id: ids[i], s: scores[i] })); }
-function stats(arr) { let m = 0; for (const v of arr) m += v; m /= arr.length || 1; let s = 0; for (const v of arr) s += (v - m) ** 2; return { mean: m, sd: Math.sqrt(s / (arr.length || 1)) || 1e-6 }; }
+/* The scoring kernel (3.08). rowsOf resolves every id to its offset once. A photo that has left the
+   library scores NaN, which loses every comparison, as before. */
+function rowsOf(ids) { const o = new Int32Array(ids.length); for (let k = 0; k < ids.length; k++) { const r = L.rows.get(ids[k]); o[k] = r === undefined ? -1 : r * DIM; } return o; }
+/* One SIMD routine does all of Iris's arithmetic: out[k] = q . rows[k] for n rows laid end to end
+   (298 bytes of WebAssembly; source: tools/dots.wat). Rows are copied into its own small memory first,
+   so L.mat stays an ordinary array that can grow and compact freely. Where WebAssembly SIMD is
+   missing, the plain loop answers with the same numbers, only slower. */
+const Dots = {
+  mod: undefined,
+  make(cap) {
+    if (this.mod === undefined) { try { this.mod = new WebAssembly.Module(Uint8Array.from(atob('AGFzbQEAAAABCAFgBH9/f38AAggBAWUBbQIAAQMCAQAHBQEBZAAACoACAf0BAgF/BHsCQANAIAJFDQH9DAAAAAAAAAAAAAAAAAAAAAAhBSAFIQYgBSEHIAUhCEEAIQQDQCAFIAAgBGr9AAQAIAEgBGr9AAQA/eYB/eQBIQUgBiAAIARq/QAEECABIARq/QAEEP3mAf3kASEGIAcgACAEav0ABCAgASAEav0ABCD95gH95AEhByAIIAAgBGr9AAQwIAEgBGr9AAQw/eYB/eQBIQggBEHAAGoiBEGAGEkNAAsgBSAG/eQBIAcgCP3kAf3kASEFIAMgBf0fACAF/R8BkiAF/R8CIAX9HwOSkjgCACABQYAYaiEBIANBBGohAyACQQFrIQIMAAsLCw=='), (c) => c.charCodeAt(0))); } catch { this.mod = null; } }
+    const Q = 0, O = 4096, R = Math.ceil((O + cap * 4) / 64) * 64, bytes = R + cap * DIM * 4; let buf = null, fn = null;
+    if (this.mod) { try { const m = new WebAssembly.Memory({ initial: Math.ceil(bytes / 65536) }); fn = new WebAssembly.Instance(this.mod, { e: { m } }).exports.d; buf = m.buffer; } catch { fn = null; } }
+    if (!fn) buf = new ArrayBuffer(bytes);
+    const q = new Float32Array(buf, Q, DIM), rows = new Float32Array(buf, R, cap * DIM), out = new Float32Array(buf, O, cap);
+    return { cap, q, rows, out,
+      put(k, M, o) { rows.set(M.subarray(o, o + DIM), k * DIM); },
+      run(from, n) { if (fn) { fn(Q, R + from * DIM * 4, n, O); return out; } for (let k = 0; k < n; k++) { const o = (from + k) * DIM; let s = 0; for (let i = 0; i < DIM; i++) s += rows[o + i] * q[i]; out[k] = s; } return out; } };
+  },
+  get shared() { return this._s || (this._s = this.make(256)); }, // filled and run with no wait in between, so every sum may borrow it
+};
+/* Scores rows from..to of offs against every question, straight into outs. */
+function scoreBlock(qs, offs, from, to, outs) { const d = Dots.shared, M = L.mat, n = to - from; for (let k = 0; k < n; k++) if (offs[from + k] >= 0) d.put(k, M, offs[from + k]); for (let j = 0; j < qs.length; j++) { d.q.set(qs[j]); const o = d.run(0, n), out = outs[j]; for (let k = 0; k < n; k++) out[from + k] = offs[from + k] < 0 ? NaN : o[k]; } }
+function scoreAll(q, ids = L.ids) { const offs = rowsOf(ids), out = new Float32Array(ids.length); for (let k = 0; k < ids.length; k += 256) scoreBlock([q], offs, k, Math.min(ids.length, k + 256), [out]); return out; }
+/* Many questions over the same photos, in slices. Appends leave captured rows valid; a rebuild moves
+   L.ver, and the offsets are then resolved again before another row is read. */
+async function scoreMany(qs, ids, sl = slicer()) {
+  let offs = rowsOf(ids), v = L.ver; const outs = qs.map(() => new Float32Array(ids.length));
+  for (let k = 0; k < ids.length; k += 64) { scoreBlock(qs, offs, k, Math.min(ids.length, k + 64), outs); if (sl.due()) { await sl.rest(); if (L.ver !== v) { offs = rowsOf(ids); v = L.ver; } } }
+  return outs;
+}
+/* The best k, without sorting the whole library: a native numeric sort finds the k-th score, and only
+   the photos at or above it are ranked. */
+function topK(ids, scores, k) { const n = ids.length; let idx; if (n > k * 4 && !scores.includes(NaN)) { const cut = Float32Array.from(scores).sort()[n - k]; idx = []; for (let i = 0; i < n; i++) if (scores[i] >= cut) idx.push(i); } else idx = [...scores.keys()]; idx.sort((a, b) => scores[b] - scores[a]); return idx.slice(0, k).map((i) => ({ id: ids[i], s: scores[i] })); }
+function stats(arr) { let m = 0, n = 0; for (let i = 0; i < arr.length; i++) if (arr[i] === arr[i]) { m += arr[i]; n++; } m /= n || 1; let s = 0; for (let i = 0; i < arr.length; i++) if (arr[i] === arr[i]) s += (arr[i] - m) ** 2; return { mean: m, sd: Math.sqrt(s / (n || 1)) || 1e-6 }; } // NaN (a photo that left mid-count) is no score at all: it must not poison everyone else's
 
 /* ---------------- Model ---------------- */
 const AI = {
@@ -1846,10 +1927,10 @@ const Prep = {
       w.postMessage({ ...msg, id });
     });
   },
-  async big(file, id) { this.init(); if (!this.ok || !this.pool.length) return null; const key = this.keyOf(file, id); const life = this.lifeOf(key); const sw = await NatSized.swap(file, 2048, false); const f = sw?.file || file; let r = await this.send({ op: 'big', file: f, key }, undefined, life); if (r !== undefined && r !== this.TIMEOUT) return r; r = await this.send({ op: 'big', file: f, key }, r === this.TIMEOUT ? 300000 : undefined, life); return r === undefined || r === this.TIMEOUT ? null : r; }, // the same retry policy as run() (R3-P4): a crashed job earns the same fresh-worker second chance as a timed-out one — only the retry's budget differs (the long one after a timeout, the normal one after a crash). big() used to retry timeouts only, abandoning a viewer photo whose worker died once although the pool had already replaced it
+  async big(file, id) { this.init(); if (!this.ok || !this.pool.length) return null; const key = this.keyOf(file, id); const life = this.lifeOf(key); const sw = await NatSized.swap(file, 2048, false); const f = sw?.file || (file.whole ? await file.whole() : file); let r = await this.send({ op: 'big', file: f, key }, undefined, life); if (r !== undefined && r !== this.TIMEOUT) return r; r = await this.send({ op: 'big', file: f, key }, r === this.TIMEOUT ? 300000 : undefined, life); return r === undefined || r === this.TIMEOUT ? null : r; }, // the same retry policy as run() (R3-P4): a crashed job earns the same fresh-worker second chance as a timed-out one — only the retry's budget differs (the long one after a timeout, the normal one after a crash). big() used to retry timeouts only, abandoning a viewer photo whose worker died once although the pool had already replaced it
   async run(file, id) {
     this.init(); this.lastErr = '';
-    const key = this.keyOf(file, id); const life = this.lifeOf(key); const sw = await NatSized.swap(file, 640); const f2 = sw?.file || file, ow = sw?.ow || 0, oh = sw?.oh || 0;
+    const key = this.keyOf(file, id); const life = this.lifeOf(key); const sw = await NatSized.swap(file, 640); const f2 = sw?.file || (file.whole ? await file.whole() : file), ow = sw?.ow || 0, oh = sw?.oh || 0;
     if (!this.ok || !this.pool.length) return prep(f2, ow, oh);
     const c0 = this.crashes;
     let r = await this.send({ file: f2, ow, oh, key }, undefined, life); if (r !== undefined && r !== this.TIMEOUT) return r;
@@ -1891,9 +1972,29 @@ async function prep(file, ow = 0, oh = 0) {
 
 /* ---------------- Thumbnails ---------------- */
 const Thumbs = {
-  urls: new Map(), order: [], imgs: new Map(),
-  async url(id) { if (this.urls.has(id)) return this.urls.get(id); const b = await DB.get('thumbs', id); if (!b) return ''; const u = URL.createObjectURL(b); this.urls.set(id, u); this.order.push(id); if (this.order.length > 1500) { const old = this.order.shift(); if (!this.imgs.get(old)?.isConnected) { this.imgs.delete(old); URL.revokeObjectURL(this.urls.get(old)); this.urls.delete(old); } else this.order.push(old); } return u; },
-  io: new IntersectionObserver((ents) => { for (const e of ents) if (e.isIntersecting) { const img = e.target; Thumbs.io.unobserve(img); Thumbs.imgs.set(img.dataset.id, img); Thumbs.url(img.dataset.id).then((u) => { if (u) { img.onload = () => img.classList.add('ld'); img.src = u; } }); } }, { rootMargin: '600px' }),
+  urls: new Map(), order: [], imgs: new Map(), want: [], waits: new Map(), busy: false,
+  /* Every thumbnail read goes through one batched queue (3.08): up to 48 per transaction, newest ask
+     first, and a tile that has already scrolled away is dropped unread. It used to be one database
+     transaction per photo, so a fling queued hundreds of reads for tiles nobody was looking at. */
+  url(id) { const u = this.urls.get(id); if (u) return Promise.resolve(u); let w = this.waits.get(id); if (!w) { w = {}; w.p = new Promise((res, rej) => { w.res = res; w.rej = rej; }); this.waits.set(id, w); this.kick(); } return w.p; },
+  keep(id, b) { if (!b) return ''; const had = this.urls.get(id); if (had) return had; const u = URL.createObjectURL(b); this.urls.set(id, u); this.order.push(id); if (this.order.length > 1500) { const old = this.order.shift(); if (!this.imgs.get(old)?.isConnected) { this.imgs.delete(old); URL.revokeObjectURL(this.urls.get(old)); this.urls.delete(old); } else this.order.push(old); } return u; },
+  set(img, u) { if (!u) return; img.onload = () => img.classList.add('ld'); img.src = u; },
+  show(img) { const id = img.dataset.id; this.imgs.set(id, img); const u = this.urls.get(id); if (u) { img.classList.add('now'); this.set(img, u); } else { this.want.push(img); this.kick(); } },
+  kick() { if (!this.busy) { this.busy = true; queueMicrotask(() => this.flush()); } },
+  async flush() {
+    try { while (this.want.length || this.waits.size) {
+      const ids = new Set(), imgs = [];
+      for (const id of this.waits.keys()) { if (ids.size >= 48) break; ids.add(id); }
+      while (this.want.length && ids.size < 48) { const im = this.want.pop(); if (!im.isConnected) { this.io.observe(im); continue; } ids.add(im.dataset.id); imgs.push(im); }
+      const list = [...ids]; if (!list.length) continue; const ws = list.map((id) => { const w = this.waits.get(id); this.waits.delete(id); return w; });
+      let got; try { got = await DB.many('thumbs', list); } catch (e) { ws.forEach((w) => w && (w.p.catch(() => {}), w.rej(e))); continue; }
+      const by = new Map(list.map((id, i) => [id, this.keep(id, got[i])])); ws.forEach((w, i) => w && w.res(by.get(list[i])));
+      for (const im of imgs) this.set(im, by.get(im.dataset.id));
+    } } finally { this.busy = false; }
+  },
+  /* A thumbnail was just rebuilt: only its own tiles learn of it, not the whole screen. */
+  fresh(id) { const u = this.urls.get(id); if (u) { this.urls.delete(id); const i = this.order.indexOf(id); if (i >= 0) this.order.splice(i, 1); setTimeout(() => URL.revokeObjectURL(u), 4000); } $$(`.tile[data-id="${CSS.escape(id)}"] img`).forEach((im) => this.show(im)); },
+  io: new IntersectionObserver((ents) => { for (const e of ents) if (e.isIntersecting) { Thumbs.io.unobserve(e.target); Thumbs.show(e.target); } }, { rootMargin: '600px' }),
 };
 
 /* ---------------- Grid ---------------- */
@@ -1915,27 +2016,52 @@ function pathLabel(id) { const p = locParts(id); return p.length ? p[p.length - 
 function routeLabel(id) { const p = locParts(id); return p.length ? p.join(' › ') : 'Picked photo'; }
 function applyPaths() { $$('#modal .tile').forEach((t) => { const old = t.querySelector('.loc.tiny'); if (Paths.on && !old) t.append(h('span', { class: 'loc tiny' }, pathLabel(t.dataset.id))); else if (!Paths.on && old) old.remove(); }); }
 const isProt = (id) => protectedN([id]) > 0;
+/* The windowed grid (3.08). A long list used to grow the page forever: every 150 photos scrolled past
+   stayed alive, and a few thousand live tiles made each frame slower than the last. Now the grid is
+   as tall as the whole library, but only the rows near the screen exist; the rest are made as they
+   arrive and dropped as they leave. A tile carries no state of its own — tile() reads it all from
+   the selection, the record and opts.cls — so one that comes back looks exactly as it left.
+   Short lists keep the plain grid. */
 function grid(ids, opts = {}) {
-  const wrap = h('div', { class: 'grid' + (Sel.on ? ' selmode' : '') }); const PAGE = 150; let shown = 0;
+  const wrap = h('div', { class: 'grid' + (Sel.on ? ' selmode' : '') });
   wrap._ids = ids; wrap._opts = opts; wrap.addEventListener('touchmove', dragTouch, { passive: false });
-  const more = h('div', { class: 'more' });
-  const addPage = () => { const end = Math.min(ids.length, shown + PAGE); for (let i = shown; i < end; i++) wrap.append(tile(ids[i], i, ids, opts)); shown = end; if (shown >= ids.length) mio.disconnect(); };
-  const mio = new IntersectionObserver((e) => { if (e[0].isIntersecting) addPage(); }, { rootMargin: '900px' });
-  addPage(); const box = h('div', {}, wrap, more); if (shown < ids.length) mio.observe(more); return box;
+  if (ids.length <= VGrid.PLAIN) wrap.append(...ids.map((id, i) => tile(id, i, ids, opts))); else VGrid.make(wrap, ids, opts);
+  return h('div', {}, wrap._w, wrap);
 }
-function tile(id, i, list, opts) {
+const VGrid = {
+  PLAIN: 120, GAP: 6, on: new Set(), raf: 0,
+  ro: new ResizeObserver((es) => { for (const e of es) VGrid.fit(e.target._g); }), // fires when a grid lands in the page, changes width, hides or leaves — always before the frame is painted
+  make(wrap, ids, opts) { wrap.classList.add('vgrid'); wrap._v = { ids, opts, live: new Map(), cols: 0, size: 0, W: 0 }; wrap._w = h('div'); wrap._w._g = wrap; this.ro.observe(wrap._w); }, // a zero-height ruler is watched, not the grid: the grid's own height is set in the callback, and an observer that resizes its own target loops
+  fit(wrap) {
+    const v = wrap._v, W = wrap.isConnected ? wrap.clientWidth : 0; if (!W) { this.on.delete(wrap); return; }
+    this.on.add(wrap); if (W !== v.W) { v.W = W; const min = parseFloat(getComputedStyle(wrap).getPropertyValue('--tile')) || 120, g = this.GAP; v.cols = Math.max(1, Math.floor((W + g) / (min + g))); v.size = (W - g * (v.cols - 1)) / v.cols; wrap.style.height = Math.ceil(v.ids.length / v.cols) * (v.size + g) - g + 'px'; for (const [i, t] of v.live) this.put(v, t, i); }
+    this.paint(wrap);
+  },
+  put(v, t, i) { const s = v.size, st = t.style; st.width = st.height = s + 'px'; st.left = (i % v.cols) * (s + this.GAP) + 'px'; st.top = Math.floor(i / v.cols) * (s + this.GAP) + 'px'; },
+  paint(wrap) {
+    const v = wrap._v; if (!wrap.isConnected) { this.on.delete(wrap); return; } if (!v.W) return;
+    const box = wrap.closest('.sheet') || $('#main'), H = box.clientHeight, y = box.getBoundingClientRect().top - wrap.getBoundingClientRect().top, row = v.size + this.GAP, over = Math.max(500, H * .8);
+    const lo = Math.max(0, Math.floor((y - over) / row)) * v.cols, hi = Math.min(v.ids.length, Math.max(0, Math.ceil((y + H + over) / row)) * v.cols);
+    for (const [i, t] of v.live) if ((i < lo || i >= hi) && !(Drag.on && Drag.list === v.ids && Drag.start === i)) { t.remove(); v.live.delete(i); } // the tile a drag began on stays: removing it would end the finger's touch stream
+    const fr = document.createDocumentFragment(); let any = false;
+    for (let i = lo; i < hi; i++) if (!v.live.has(i)) { const t = tile(v.ids[i], i, v.ids, v.opts, true); this.put(v, t, i); v.live.set(i, t); fr.append(t); any = true; }
+    if (any) wrap.append(fr);
+  },
+};
+document.addEventListener('scroll', () => { if (VGrid.on.size && !VGrid.raf) VGrid.raf = requestAnimationFrame(() => { VGrid.raf = 0; for (const w of [...VGrid.on]) VGrid.paint(w); }); }, { passive: true, capture: true });
+function tile(id, i, list, opts, near) {
   const m = L.meta.get(id); const t = h('div', { class: 'tile' + (m?.status === 'trash' && !opts.noTrashStyle ? ' trash' : '') + (Sel.set.has(id) ? ' sel' : '') + (opts.cls?.(id) || '') });
-  t.dataset.id = id; t._i = i; t._list = list; const img = h('img', { 'data-id': id, alt: '', draggable: 'false', decoding: 'async' }); t.append(img, h('i', { class: 'rm' }), h('span', { class: 'ck' })); Thumbs.io.observe(img);
+  t.dataset.id = id; t._i = i; t._list = list; const img = h('img', { 'data-id': id, alt: '', draggable: 'false', decoding: 'async' }); t.append(img, h('i', { class: 'rm' }), h('span', { class: 'ck' })); if (near) Thumbs.show(img); else Thumbs.io.observe(img);
   const b = opts.badge?.(id, i); if (b) t.append(h('span', { class: 'badge' + (b.cls ? ' ' + b.cls : '') }, b.text));
   if (opts.num) t.append(h('span', { class: 'num' }, String(i + 1)));
   if (opts.locFull) t.append(h('span', { class: 'loc tiny' }, routeLabel(id)));
   if (opts.loc) { const pr = isProt(id); t.append(h('span', { class: 'loc' + (pr ? ' prot' : ''), title: locParts(id).join('/') }, (pr ? '🔒 ' : '📁 ') + locLabel(id))); }
   if (opts.path && Paths.on) t.append(h('span', { class: 'loc tiny' }, pathLabel(id)));
-  let lp, moved = false, longFired = false;
+  let lp, wp = 0, moved = false, longFired = false; // wp: the full photo is only prepared once the finger has rested (3.08) — a touch that turns into a scroll used to decode a full-screen photo every time
   const TP = tile.presses || (tile.presses = new Set());
-  t.addEventListener('pointerdown', (e) => { if (!opts.onTap && !Sel.on) Viewer.warm(id); moved = false; longFired = false; const x = e.clientX, y = e.clientY; t._xy = [x, y]; lp = setTimeout(() => { TP.delete(lp); if (t.isConnected === false || !t.parent) return; if (typeof indexGoneShown !== 'undefined' && indexGoneShown) return; longFired = true; if (opts.onLong) { opts.onLong(id, t); navigator.vibrate?.(15); } else if (!opts.onTap) { longSel(id, i, list, t); navigator.vibrate?.(15); } }, 450); TP.add(lp); }); // the fire asks the telling too (R13-I1): this timer fires a DEED — a selection, or Clean's Compare — not a word, so the round-12 fire-time discipline for timer-armed words never enumerated it; indexGone also recalls armed presses outright, and the two layers together keep a press held across the telling from landing in the dead world even if either one is ever bypassed
-  t.addEventListener('pointermove', (e) => { if (t._xy && Math.hypot(e.clientX - t._xy[0], e.clientY - t._xy[1]) > 10) { moved = true; clearTimeout(lp); TP.delete(lp); } });
-  t.addEventListener('pointerup', () => { clearTimeout(lp); TP.delete(lp); }); t.addEventListener('pointercancel', () => { clearTimeout(lp); TP.delete(lp); });
+  t.addEventListener('pointerdown', (e) => { clearTimeout(wp); if (!opts.onTap && !Sel.on) wp = setTimeout(() => { if (!moved && t.isConnected) Viewer.warm(id); }, 90); moved = false; longFired = false; const x = e.clientX, y = e.clientY; t._xy = [x, y]; lp = setTimeout(() => { TP.delete(lp); if (!t.isConnected) return; /* 2.64 also asked for t.parent, which no DOM node has: every long press died here until 3.08 */ if (typeof indexGoneShown !== 'undefined' && indexGoneShown) return; longFired = true; if (opts.onLong) { opts.onLong(id, t); navigator.vibrate?.(15); } else if (!opts.onTap) { longSel(id, i, list, t); navigator.vibrate?.(15); } }, 450); TP.add(lp); }); // the fire asks the telling too (R13-I1): this timer fires a DEED — a selection, or Clean's Compare — not a word, so the round-12 fire-time discipline for timer-armed words never enumerated it; indexGone also recalls armed presses outright, and the two layers together keep a press held across the telling from landing in the dead world even if either one is ever bypassed
+  t.addEventListener('pointermove', (e) => { if (t._xy && Math.hypot(e.clientX - t._xy[0], e.clientY - t._xy[1]) > 10) { moved = true; clearTimeout(lp); clearTimeout(wp); TP.delete(lp); } });
+  t.addEventListener('pointerup', () => { clearTimeout(lp); TP.delete(lp); }); t.addEventListener('pointercancel', () => { clearTimeout(lp); clearTimeout(wp); TP.delete(lp); });
   t.addEventListener('contextmenu', (e) => e.preventDefault());
   t.addEventListener('click', () => { if (moved || longFired) return; if (opts.onTap) return opts.onTap(id, t); if (Sel.on) { if (Sel.range) return rangeTap(id, i, list, t); Sel.anchor = { list, i }; return toggleSel(id, t); } if ($('#modal').classList.contains('on')) Modal.close(); Viewer.open(list, i); });
   return t;
@@ -2030,7 +2156,7 @@ async function setStatus(ids, status) { const ms = []; for (const id of ids) { c
   let gone = [];
   try { let w = await DB.putMetasIfLive(ms.map((m) => ({ ...m, status })), (typeof Indexer !== 'undefined' && Indexer.gen !== undefined) ? Indexer.gen : setStatus._gen); if (w === 'unjudged') w = (typeof Indexer !== 'undefined' && typeof Indexer.genMoved === 'function' && await Indexer.genMoved()) ? false : await DB.putMetasIfLive(ms.map((m) => ({ ...m, status })), Indexer.gen); if (w === false || w === 'unjudged') { Log.add('warn', 'status change not saved: the index was erased in another tab'); toast('That change was not saved — the index was erased in another tab, and this copy of Iris is out of date. Reload to see the current index.', 6000); if (typeof indexGone === 'function') indexGone(); return false; } gone = w; } catch (e) { Log.add('ERR', 'status change not saved', e.message); toast(`That change didn't save (${e.message}). Nothing was moved.`, 6000); return false; }
   const goneSet = new Set(gone);
-  for (const m of ms) if (!goneSet.has(m.id)) m.status = status;
+  for (const m of ms) if (!goneSet.has(m.id)) m.status = status; L.touch();
   if (gone.length) { const names = gone.map((id) => L.meta.get(id)?.name || id); for (const id of gone) L.meta.delete(id); if (typeof Prep !== 'undefined' && Prep.forgetVote) for (const id of gone) Prep.forgetVote(id); L.rebuild(); Log.add('warn', 'status change skipped photos that are no longer in the index', names.join(', ')); }
   Junk.cache = null; Junk.epoch++; // statuses changed, so the live set Junk scored has changed too — its count-keyed cache must not outlive a bin move or a restore (D-3); the epoch move also tells a Junk compute still in flight that its world has moved (R3-I5)
   UI.binCount(); return true; }
@@ -2043,12 +2169,19 @@ const Nat = {
   call(fn, ...a) { let r; try { r = window.IrisNative[fn](...a.map(String)); } catch (e) { throw new DOMException(e.message || 'Android error', 'NotReadableError'); } return JSON.parse(r); },
   has() { try { return this.call('hasAccess'); } catch { return false; } },
   root: '',
+  /* A folder listing off the page's thread (3.08). The bridge call is synchronous: a camera folder with
+     ten thousand photos froze the whole app until Android had looked at every one of them. Shells
+     from this version on answer the same list at /l; an older one says 404 once and keeps the bridge. */
+  async list(p) { if (!this.noList) { try { const r = await NatSized.get(NAT_URL.replace('/f?', '/l?') + encodeURIComponent(p)); if (r.ok) return await NatSized.stall(r.json()); if (r.status === 404) this.noList = true; } catch {} } return this.call('list', p); },
 };
 class NFile { constructor(path, name, s, m) { this.__native = path; this.name = name; this.kind = 'file'; this.s = s; this.m = m; }
+  /* What the pipeline needs to start (3.08): the listing already knows the name, size and date, and the
+     shell makes the small copy. The original's bytes are fetched only if that copy fails (whole()). */
+  peek() { return { __np: this.__native, name: this.name, size: this.s || 0, lastModified: this.m || Date.now(), type: '', whole: () => this.getFile() }; }
   async getFile() { let r, b; try { r = await NatSized.get(NAT_URL + encodeURIComponent(this.__native)); if (r.ok) b = await NatSized.stall(r.blob()); } catch (e) { throw new DOMException(e && e.message === 'the shell went silent' ? 'The shell did not answer in time while reading ' + this.name : 'Could not read ' + this.name, 'NotReadableError'); } if (!r.ok) throw new DOMException('Could not read ' + this.name, 'NotReadableError');
     const f = new File([b], this.name, { type: b.type, lastModified: this.m || Date.now() }); f.__np = this.__native; return f; } }
 class NDir { constructor(path, name) { this.__native = path; this.name = name ?? path.split('/').pop(); this.kind = 'directory'; }
-  async *entries() { for (const e of Nat.call('list', this.__native)) { const p = this.__native + '/' + e.n; yield [e.n, e.d ? new NDir(p, e.n) : new NFile(p, e.n, e.s, e.m)]; } }
+  async *entries() { for (const e of await Nat.list(this.__native)) { const p = this.__native + '/' + e.n; yield [e.n, e.d ? new NDir(p, e.n) : new NFile(p, e.n, e.s, e.m)]; } }
   async getDirectoryHandle(n) { const p = this.__native + '/' + n; if (!Nat.call('isDir', p)) throw new DOMException(n + ' not found', 'NotFoundError'); return new NDir(p, n); }
   async getFileHandle(n) { const p = this.__native + '/' + n; const st = Nat.call('stat', p); if (!st) throw new DOMException(n + ' not found', 'NotFoundError'); return new NFile(p, n, st.s, st.m); }
   async removeEntry(n) { if (!Nat.call('del', this.__native + '/' + n)) throw new DOMException('Android refused to delete ' + n, 'NoModificationAllowedError'); }
@@ -2259,18 +2392,19 @@ const Indexer = {
       walked = true;
       DB.put('kv', 'pendingScan', true); this.scanning = f.name; this.curF = f; this.found = 0; toast(f.lastScan ? `Checking ${f.name} again. Last checked ${fmtAgo(f.lastScan)}, ${fmtN(f.count || 0)} photos.` : `Reading ${f.name}…`, 3500); if (cur === 'lib') renderLib(); UI.renderIndex(); Log.add('info', 'scan start', f.name);
       Folders.stats = { skippedTypes: {}, dirErrors: 0, hidden: 0, trees: 0 }; const tS = performance.now();
-      const seen = new Set(); let ok = true, fresh = 0, adopted = 0;
+      const seen = new Set(), sl = slicer(); let ok = true, fresh = 0, adopted = 0;
       try {
         const others = [...L.folders.values()].filter((o) => o.id !== f.id).map((o) => o.handle); // the other linked folders: this walk must not descend into their subtrees (D-7)
         for await (const e of Folders.walk(f.handle, [], others)) {
           if (this.removed.has(f.id)) { ok = false; break; } // the folder was removed mid-check: stop, queue nothing more
           const id = `${f.id}:${e.path.join('/')}/${e.name}`; seen.add(id); this.found++;
           if (!L.meta.has(id) && !this.queued.has(id)) {
-            if (await Backup.adopt({ id, name: e.name, path: e.path, folder: f.id, src: 'folder', getFile: () => e.h.getFile() })) { adopted++; if (adopted % 20 === 1) UI.renderIndex(); }
-            else { this.queued.add(id); fresh++; this.queue.push({ id, getFile: () => e.h.getFile(), base: { id, name: e.name, path: e.path, folder: f.id, src: 'folder' } });
+            const getFile = e.h.peek ? async () => e.h.peek() : () => e.h.getFile();
+            if (await Backup.adopt({ id, name: e.name, path: e.path, folder: f.id, src: 'folder', getFile, stat: e.h.peek?.() })) { adopted++; if (adopted % 20 === 1) UI.renderIndex(); }
+            else { this.queued.add(id); fresh++; this.queue.push({ id, getFile, base: { id, name: e.name, path: e.path, folder: f.id, src: 'folder' } });
               if (fresh === 1) Log.add('info', `first new photo in ${f.name} after ${Math.round(performance.now() - tS)} ms`); if (fresh % 20 === 1) { this.grow(); if (!this.running) this.start(); } } }
-          else if (Backup.on && ThumbFix.missing?.has(id)) { ThumbFix.add(id, () => e.h.getFile()); ThumbFix.missing.delete(id); }
-          if (this.found % 100 === 0) { UI.renderIndex(); await sleep(0); }
+          else if (Backup.on && ThumbFix.missing?.has(id)) { ThumbFix.add(id, e.h.peek ? async () => e.h.peek() : () => e.h.getFile()); ThumbFix.missing.delete(id); }
+          if (this.found % 100 === 0) UI.renderIndex(); if (sl.due()) await sl.rest();
         }
       } catch (err) { ok = false; console.error('scan failed', f.name, err); toast('Couldn’t read ' + f.name + ': ' + err.message + '. Tap Start to reconnect it.', 6000); }
       const st = Folders.stats; Log.add('info', `scan end ${f.name}: ${this.found} photos, ${fresh} new, ${Math.round(performance.now() - tS)} ms, dir errors ${st.dirErrors}${st.hidden ? `, ${st.hidden} hidden skipped` : ''}${st.trees ? `, ${st.trees} in cache/trash folders skipped` : ''}, other files`, st.skippedTypes);
@@ -2496,7 +2630,7 @@ const Indexer = {
   // never to stop the indexer on a guess.
   async genMoved() { try { const g = await DB.get('kv', 'indexGen'); const cur = g == null ? null : g; if (this.gen === undefined) { this.gen = cur; return false; } if (this.gen === null) return await this.judgeFirstToken(cur); return cur !== this.gen; } catch { return false; } },
 };
-let lastTouch = 0; for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown']) addEventListener(ev, () => { lastTouch = performance.now(); }, { passive: true, capture: true }); $('#main').addEventListener('scroll', () => { lastTouch = performance.now(); }, { passive: true });
+let lastTouch = 0; for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown']) addEventListener(ev, () => { lastTouch = performance.now(); }, { passive: true, capture: true }); document.addEventListener('scroll', () => { lastTouch = performance.now(); }, { passive: true, capture: true }); // every scroller, sheets included (3.08): only #main used to count, so the AI kept the GPU while a collection was being scrolled
 document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && Indexer.running && !Indexer.wake) { try { Indexer.wake = await navigator.wakeLock?.request('screen'); } catch {} } });
 
 /* ---------------- Search ---------------- */
@@ -2559,8 +2693,8 @@ function renderSearch() {
   if (!L.count) { res.append(emptyLib()); return; }
   if (!S.q) {
     if (S.noPos) { bar.append(h('span', {}, 'Nothing to search for yet')); res.append(h('div', { class: 'empty' }, h('div', { class: 'big' }, '🔍'), h('p', {}, 'That search only says what to leave out. Tell Iris what to look for as well — try “beach -people”.'))); return; }
-    bar.append(h('span', {}, `${fmtN(L.live().length)} photos · newest first`));
-    const ids = L.live().sort((a, b) => L.meta.get(b).mtime - L.meta.get(a).mtime); res.append(grid(ids)); return;
+    bar.append(h('span', {}, `${fmtN(L.liveN)} photos · newest first`));
+    res.append(grid(L.recent())); return;
   }
   const fb = S.pos.size + S.neg.size;
   bar.append(h('span', {}, `${S.results.length} matches` + (fb ? ` · tuned by ${S.pos.size}👍 ${S.neg.size}👎` : '')));
@@ -2609,9 +2743,9 @@ const Junk = {
     const ids = L.live(); const out = {}; for (const k in this.groups) out[k] = [];
     const nv = []; for (const t of this.normal) nv.push(await AI.text(t));
     const gv = {}; for (const [k, g] of Object.entries(this.groups)) { gv[k] = []; for (const t of g.p) gv[k].push(await AI.text(t)); }
-    const normalMax = new Float32Array(ids.length).fill(-9); for (const v of nv) { await sleep(0); const s = scoreAll(v, ids); for (let i = 0; i < s.length; i++) if (s[i] > normalMax[i]) normalMax[i] = s[i]; }
-    const best = new Float32Array(ids.length).fill(-9), bestK = new Array(ids.length);
-    for (const [k, vs] of Object.entries(gv)) for (const v of vs) { await sleep(0); const s = scoreAll(v, ids); for (let i = 0; i < s.length; i++) if (s[i] > best[i]) { best[i] = s[i]; bestK[i] = k; } }
+    const gq = Object.entries(gv).flatMap(([k, vs]) => vs.map((v) => [k, v])); const sc = await scoreMany([...nv, ...gq.map((g) => g[1])], ids);
+    const normalMax = new Float32Array(ids.length).fill(-9), best = new Float32Array(ids.length).fill(-9), bestK = new Array(ids.length);
+    sc.forEach((s, j) => { const k = j < nv.length ? null : gq[j - nv.length][0]; for (let i = 0; i < s.length; i++) if (k === null) { if (s[i] > normalMax[i]) normalMax[i] = s[i]; } else if (s[i] > best[i]) { best[i] = s[i]; bestK[i] = k; } });
     for (let i = 0; i < ids.length; i++) { const margin = best[i] - normalMax[i]; if (margin > 0.005) out[bestK[i]].push({ id: ids[i], m: margin }); }
     for (const k in out) out[k].sort((a, b) => b.m - a.m);
     // blur and dark from pixel stats — over the ids whose records still stand: an
@@ -2670,11 +2804,15 @@ const Dups = {
     const run = ++this.run;
     for (;;) {
       const v0 = L.ver;
-      const ids = L.live().sort((a, b) => L.meta.get(a).mtime - L.meta.get(b).mtime); const n = ids.length; const par = ids.map((_, i) => i);
+      const ids = byTime(L._live()); const n = ids.length; const par = ids.map((_, i) => i);
       const f = (x) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; }; const u = (a, b) => { a = f(a); b = f(b); if (a !== b) par[b] = a; };
-      const W = 40, M = L.mat, rows = ids.map((id) => L.rows.get(id) * DIM);
-      let moved = false;
-      for (let i = 0; i < n; i++) { for (let j = i + 1; j < Math.min(n, i + W); j++) { let s = 0; const a = rows[i], b = rows[j]; for (let k = 0; k < DIM; k++) s += M[a + k] * M[b + k]; if (s >= this.thr) u(i, j); } if (i % 400 === 399) { await sleep(0); if (run !== this.run) return this.groups; if (L.ver !== v0) { moved = true; break; } } }
+      const W = 40, M = L.mat, rows = rowsOf(ids), sl = slicer(), thr = this.thr;
+      let moved = false; const d = Dots.make(256 + W); // its own memory: it is held across rests
+      for (let s = 0; s < n && !moved; s += 256) { const e = Math.min(n, s + 256), top = Math.min(n, e + W - 1);
+        for (let i = s; i < top; i++) d.put(i - s, M, rows[i]);
+        for (let i = s; i < e; i++) { const m = Math.min(n, i + W) - i - 1; if (m <= 0) continue; d.q.set(M.subarray(rows[i], rows[i] + DIM)); const o = d.run(i - s + 1, m); for (let k = 0; k < m; k++) if (o[k] >= thr) u(i, i + 1 + k);
+          if ((i & 15) === 15 && sl.due()) { await sl.rest(); if (run !== this.run) return this.groups; if (L.ver !== v0) { moved = true; break; } } } }
+      if (!moved) { await sl.rest(); if (run !== this.run) return this.groups; moved = L.ver !== v0; } // the grouping below starts on a fresh slice
       if (moved) continue;
       const byHash = new Map(); ids.forEach((id, i) => { const d = L.meta.get(id)?.dh; if (!d) return; if (byHash.has(d)) u(byHash.get(d), i); else byHash.set(d, i); });
       const gm = new Map(); ids.forEach((id, i) => { if (!L.meta.has(id)) return; const r = f(i); if (!gm.has(r)) gm.set(r, []); gm.get(r).push(id); });
@@ -2702,8 +2840,8 @@ const Dups = {
   // the only doors; both bump the version). A group that GAINS a member is
   // NOT covered: the new photo was never dispositioned, and showing the group
   // for its sake is the honest act.
-  isDismissed(g) { if (this.dismissed.has(g.key) || this.dismissed.has(g.key.slice(0, 300))) return true; const mem = g.ids && g.ids.length ? g.ids : g.key.split('|'); for (const s of this._dismissedSets()) { if (s.size >= mem.length && mem.every((id) => s.has(id))) return true; } return false; },
-  _dismissedSets() { const d = this.dismissed, dv = this._dv || 0; if (this._dsets && this._dsets.n === d.size && this._dsets.dv === dv) return this._dsets.sets; const sets = []; for (const k of d) sets.push(new Set(k.split('|'))); this._dsets = { n: d.size, dv, sets }; return sets; },
+  isDismissed(g) { if (this.dismissed.has(g.key) || this.dismissed.has(g.key.slice(0, 300))) return true; const mem = g.ids && g.ids.length ? g.ids : g.key.split('|'); for (const s of this._dismissedSets().get(mem[0]) || []) { if (s.size >= mem.length && mem.every((id) => s.has(id))) return true; } return false; },
+  _dismissedSets() { const d = this.dismissed, dv = this._dv || 0; if (this._dsets && this._dsets.n === d.size && this._dsets.dv === dv) return this._dsets.sets; const sets = new Map(); for (const k of d) { const s = new Set(k.split('|')); for (const id of s) { const l = sets.get(id); if (l) l.push(s); else sets.set(id, [s]); } } /* member -> the dismissed groups naming it (3.08): a group is hidden only by a set holding ALL its members, so only the sets holding its first one need asking */ this._dsets = { n: d.size, dv, sets }; return sets; },
   // Persisting merges against the CURRENTLY STORED set first (R5-D9): the durable
   // list is a full rewrite from this tab's memory, and a second tab that booted
   // alongside this one holds a boot-time copy — whichever tab wrote second used to
@@ -2733,10 +2871,12 @@ const Dups = {
 /* ---------------- Collections ---------------- */
 async function collMembers(c) {
   if (c.type === 'set') return c.ids.filter((id) => L.meta.has(id) && L.meta.get(id).status !== 'trash');
-  const q = Float32Array.from(c.vec); const ids = L.live(); if (!ids.length) return []; const sc = scoreAll(q, ids); const st = stats(sc);
+  const hit = collMembers.memo.get(c); if (hit && hit.rev === L.rev && hit.z === c.z && hit.vec === c.vec) return hit.ids.slice(); const rev = L.rev, z0 = c.z, vec0 = c.vec;
+  const q = Float32Array.from(c.vec); const ids = L.live(); if (!ids.length) return []; const sc = (await scoreMany([q], ids))[0]; const st = stats(sc);
   const out = []; for (let i = 0; i < ids.length; i++) { const z = (sc[i] - st.mean) / st.sd; if (z >= c.z) out.push({ id: ids[i], s: sc[i] }); }
-  out.sort((a, b) => b.s - a.s); return out.map((r) => r.id);
+  out.sort((a, b) => b.s - a.s); const res = out.map((r) => r.id); if (L.rev === rev && c.z === z0) collMembers.memo.set(c, { rev, z: z0, vec: vec0, ids: res }); return res.slice();
 }
+collMembers.memo = new WeakMap(); // a smart collection is counted once per state of the library, not on every visit (3.08)
 async function saveCollDialog(preIds) {
   const name = await prompt2('Name this collection', preIds ? 'e.g. Managua favorites' : (S.text || 'My collection'), preIds ? '' : (S.text || ''));
   if (!name) return;
@@ -2865,9 +3005,9 @@ async function renderColl() {
   const mine = [...L.colls.values()].sort((a, b) => b.at - a.at);
   if (tok !== RT_.coll) return;
   if (mine.length) { body.append(h('h2', {}, 'Yours')); const cards = h('div', { class: 'cards' }); body.append(cards);
-    for (const c of mine) { const ids = await collMembers(c); const cover = h('div', { class: 'cover' }); if (ids[0]) Thumbs.url(ids[0]).then((u) => cover.style.backgroundImage = `url(${u})`);
+    for (const c of mine) { const ids = await collMembers(c); if (tok !== RT_.coll) return; const cover = h('div', { class: 'cover' }); if (ids[0]) Thumbs.url(ids[0]).then((u) => cover.style.backgroundImage = `url(${u})`);
       cards.append(h('div', { class: 'card click', onclick: () => openColl(c) }, cover, h('h3', {}, (c.type === 'smart' ? '✦ ' : '★ ') + c.name), h('p', {}, `${fmtN(ids.length)} photos · ${c.type === 'smart' ? 'smart, updates itself' : 'hand-picked'}`))); } }
-  body.append(h('h2', {}, 'Suggested for you'), h('p', { class: 'sub' }, `Counted from your own ${fmtN(L.live().length)} photos across ${SUGGEST.length} categories, biggest first — these are the folders your library actually fills. Tap one to explore, then save it if you like it.`));
+  body.append(h('h2', {}, 'Suggested for you'), h('p', { class: 'sub' }, `Counted from your own ${fmtN(L.liveN)} photos across ${SUGGEST.length} categories, biggest first — these are the folders your library actually fills. Tap one to explore, then save it if you like it.`));
   const cards = h('div', { class: 'cards' }); body.append(cards);
   const lastQ = SUGGEST[SUGGEST.length - 1][2]; const lastPrompt = lastQ[lastQ.length - 1];
   if (AI.state !== 'ok' && !(await DB.get('kv', 'q2:' + lastPrompt))) { if (AI.state === 'busy') { cards.append(h('div', { class: 'card' }, h('p', {}, 'The AI is warming up. Suggestions appear in a moment.'))); return; } cards.append(h('div', { class: 'card' }, h('p', {}, 'Load the AI to see suggestions.'), h('button', { class: 'btn sm', style: 'margin-top:10px', onclick: async () => { if (await ensureAI()) renderColl(); } }, 'Load AI'))); return; }
@@ -2876,25 +3016,30 @@ async function renderColl() {
   // key built from those two alone cannot tell a pre-flip world from a post-flip one.
   // setStatus bumps Junk.epoch on EVERY flip, compensated or not, so the epoch is the
   // one signal that always moves when the scored set's membership does.
-  const sKey = L.count + ':' + L.live().length + ':' + Junk.epoch;
+  const sKey = L.count + ':' + L.liveN + ':' + Junk.epoch;
   let shown = Sugg.cache;
   if (!Sugg.cache || Sugg.cache.n !== sKey) {
     const v0 = L.ver; // the world this count starts from (R4-I3)
     const ep0 = Junk.epoch; // and its status epoch (R5-S1)
     const ids = L.live(); const total = ids.length;
     const counting = h('div', { class: 'card' }, h('p', {}, 'Counting your photos in every category…')); cards.append(counting);
-    const cats = [];
+    const cats = [], decoys = [], sl = slicer(); const qv = [], own = []; let nCat = 0;
     for (const [ic, name, qs] of SUGGEST) {
-      try {
-        let sc = null;
-        for (const q of qs) { const s = scoreAll(Float32Array.from(await AI.text(q)), ids); if (!sc) sc = s; else for (let i = 0; i < s.length; i++) if (s[i] > sc[i]) sc[i] = s[i]; await sleep(0); }
-        if (sc) cats.push({ ic, name, q: qs[0], sc });
-      } catch {}
-      const cp = counting.querySelector('p'); if (cp) cp.textContent = `Counting your photos in every category… ${cats.length} of ${SUGGEST.length}`;
+      try { const vs = []; for (const q of qs) vs.push(Float32Array.from(await AI.text(q))); const c = { ic, name, q: qs[0], sc: null }; cats.push(c); for (const v of vs) { qv.push(v); own.push(c); } } catch {}
+      const cp = counting.querySelector('p'); if (cp) cp.textContent = `Counting your photos in every category… ${++nCat} of ${SUGGEST.length}`;
       if (tok !== RT_.coll) return;
     }
-    const decoys = []; for (const q of SUGG_DECOY) { try { decoys.push(scoreAll(Float32Array.from(await AI.text(q)), ids)); } catch {} await sleep(0); }
-    const list = cats.map((c) => { const st = stats(c.sc); const srt = [...c.sc].sort((a, b) => a - b); const bg = stats(srt.slice(0, Math.max(10, Math.floor(srt.length * .7)))); const out = []; for (let i = 0; i < ids.length; i++) { const v = c.sc[i]; let second = -9; for (const o of cats) if (o !== c && o.sc[i] > second) second = o.sc[i]; for (const d of decoys) if (d[i] > second) second = d[i]; if (second > v) continue; const strong = (v - st.mean) / st.sd >= 2.2; const big = v > bg.mean + 4 * bg.sd && v - second >= .01; if (!strong && !big) continue; out.push({ id: ids[i], s: v }); } out.sort((a, b) => b.s - a.s); return { ic: c.ic, name: c.name, q: c.q, ids: out.map((r) => r.id) }; })
+    for (const q of SUGG_DECOY) { try { qv.push(Float32Array.from(await AI.text(q))); own.push(null); } catch {} }
+    (await scoreMany(qv, ids, sl)).forEach((s, j) => { const c = own[j]; if (!c) decoys.push(s); else if (!c.sc) c.sc = s; else for (let i = 0; i < s.length; i++) if (s[i] > c.sc[i]) c.sc[i] = s[i]; }); // the whole library is read once for all the prompts together
+    if (tok !== RT_.coll) return;
+    /* Each photo's best and second-best score are found once, over every category and decoy (3.08);
+       asking all of them again for each category was the longest freeze in the app. */
+    const top = new Float32Array(ids.length).fill(-9), next = new Float32Array(ids.length).fill(-9), who = new Int16Array(ids.length).fill(-1);
+    const all = [...cats.map((c) => c.sc), ...decoys];
+    for (let a = 0; a < all.length; a++) { const s = all[a]; for (let i = 0; i < s.length; i++) { const v = s[i]; if (v > top[i]) { next[i] = top[i]; top[i] = v; who[i] = a; } else if (v > next[i]) next[i] = v; } if (sl.due()) await sl.rest(); }
+    const rows = [];
+    for (let a = 0; a < cats.length; a++) { const c = cats[a]; const st = stats(c.sc); const srt = Float32Array.from(c.sc).sort(); const bg = stats(srt.subarray(0, Math.max(10, Math.floor(srt.length * .7)))); const out = []; for (let i = 0; i < ids.length; i++) { const v = c.sc[i]; const second = who[i] === a ? next[i] : top[i]; if (second > v) continue; const strong = (v - st.mean) / st.sd >= 2.2; const big = v > bg.mean + 4 * bg.sd && v - second >= .01; if (!strong && !big) continue; out.push({ id: ids[i], s: v }); } out.sort((a, b) => b.s - a.s); rows.push({ ic: c.ic, name: c.name, q: c.q, ids: out.map((r) => r.id) }); if (sl.due()) { await sl.rest(); if (tok !== RT_.coll) return; } }
+    const list = rows
       .filter((c) => c.ids.length >= 3)
       .sort((a, b) => b.ids.length - a.ids.length);
     const fresh = { n: sKey, list, total };
@@ -2915,7 +3060,7 @@ async function renderColl() {
     counting.remove();
   }
   if (tok !== RT_.coll) return;
-  const totalLib = shown.total || L.live().length;
+  const totalLib = shown.total || L.liveN;
   if (!shown.list.length) cards.append(h('div', { class: 'card' }, h('p', {}, 'No category has enough photos yet to recommend. As Iris understands more of your library, your biggest categories will appear here.')));
   for (const { ic, name, q, ids } of shown.list) {
     const pct = totalLib ? Math.round(ids.length / totalLib * 1000) / 10 : 0;
@@ -2979,19 +3124,19 @@ const Pick = {
     if (!ids.length) return toast('No photos match those settings.');
     const K = +$('#pK').value, variety = +$('#pV').value / 100;
     let rel = null; const qt = $('#pQ').value.trim();
-    if (qt) { if (!(await ensureAI())) return; const qv = await queryVec(qt); if (!qv) { const res = $('#pRes'); res.innerHTML = ''; res.append(h('div', { class: 'empty' }, h('div', { class: 'big' }, '🔍'), h('p', {}, 'That only says what to leave out. Add something to look for as well — try “beach -people”.'))); return; } ids = ids.filter((id) => L.meta.has(id)); if (!ids.length) return toast('No photos match those settings.'); const sc = scoreAll(qv, ids); const st = stats(sc); rel = Array.from(sc, (s) => 1 / (1 + Math.exp(-(s - st.mean) / st.sd * 1.5))); }
-    const maxSharp = Math.max(1, ...ids.map((id) => L.meta.get(id)?.sharp || 0));
-    let base = ids.map((id, i) => { const q = Dups.quality(L.meta.get(id), maxSharp); return rel ? .55 * rel[i] + .45 * q : q; });
+    if (qt) { if (!(await ensureAI())) return; const qv = await queryVec(qt); if (!qv) { const res = $('#pRes'); res.innerHTML = ''; res.append(h('div', { class: 'empty' }, h('div', { class: 'big' }, '🔍'), h('p', {}, 'That only says what to leave out. Add something to look for as well — try “beach -people”.'))); return; } ids = ids.filter((id) => L.meta.has(id)); if (!ids.length) return toast('No photos match those settings.'); const sc = (await scoreMany([qv], ids))[0]; const st = stats(sc); rel = Array.from(sc, (s) => 1 / (1 + Math.exp(-(s - st.mean) / st.sd * 1.5))); }
+    let maxSharp = 1; for (const id of ids) maxSharp = Math.max(maxSharp, L.meta.get(id)?.sharp || 0);
+    let base = ids.map((id, i) => { const lm = L.meta.get(id); if (!lm) return -1e9; const q = Dups.quality(lm, maxSharp); return rel ? .55 * rel[i] + .45 * q : q; });
     let cand = ids.map((id, i) => ({ id, b: base[i] })); if (cand.length > 4000) { cand.sort((a, b) => b.b - a.b); cand = cand.slice(0, 4000); }
-    const maxSim = new Float32Array(cand.length).fill(0); const chosen = []; const used = new Uint8Array(cand.length); const M = L.mat;
+    const maxSim = new Float32Array(cand.length).fill(0); const chosen = []; const used = new Uint8Array(cand.length); const sl = slicer(); const d = Dots.make(Math.max(1, cand.length)); { const M = L.mat, offs = rowsOf(cand.map((c) => c.id)); offs.forEach((o, i) => { if (o < 0) used[i] = 1; else d.put(i, M, o); }); } // the candidates' vectors are taken once, so nothing the library does meanwhile can move them
     // The loop yields every ten picks (below), and a candidate can die at a yield: the
     // scan retires the dead on sight, so a ghost is never chosen — its row read would
     // be NaN similarities, and its base score alone could still win it a place (R5-I2).
     for (let k = 0; k < Math.min(K, cand.length); k++) {
       let bi = -1, bv = -1e9; for (let i = 0; i < cand.length; i++) { if (used[i]) continue; if (!L.meta.has(cand[i].id)) { used[i] = 1; continue; } const v = cand[i].b - variety * 1.6 * Math.max(0, maxSim[i] - .35); if (v > bv) { bv = v; bi = i; } }
-      if (bi < 0) break; used[bi] = 1; chosen.push(cand[bi].id); const o = L.rows.get(cand[bi].id) * DIM;
-      for (let i = 0; i < cand.length; i++) { if (used[i]) continue; const p = L.rows.get(cand[i].id) * DIM; let s = 0; for (let d = 0; d < DIM; d++) s += M[o + d] * M[p + d]; if (s > maxSim[i]) maxSim[i] = s; }
-      if (k % 10 === 9) await sleep(0);
+      if (bi < 0) break; used[bi] = 1; chosen.push(cand[bi].id);
+      d.q.set(d.rows.subarray(bi * DIM, bi * DIM + DIM)); const o = d.run(0, cand.length); for (let i = 0; i < cand.length; i++) if (o[i] > maxSim[i]) maxSim[i] = o[i];
+      if (sl.due()) await sl.rest();
     }
     // A pick chosen early can still die at a later yield — the bar, the grid and the
     // save/share buttons speak only of photos that stand at the end (R5-I2).
@@ -3004,7 +3149,7 @@ const Pick = {
 function renderPickSrc() {
   const s = $('#pSrc'), cur = s.value; s.innerHTML = '';
   if (Pick.pre) { const okN = Pick.pre.filter((id) => { const m = L.meta.get(id); return m && m.status !== 'trash'; }).length; s.append(h('option', { value: 'pre' }, `Selected photos (${okN})`)); }
-  s.append(h('option', { value: 'all' }, `All photos (${fmtN(L.live().length)})`));
+  s.append(h('option', { value: 'all' }, `All photos (${fmtN(L.liveN)})`));
   for (const c of L.colls.values()) s.append(h('option', { value: 'c:' + c.id }, 'Collection: ' + c.name));
   for (const f of L.folders.values()) s.append(h('option', { value: 'f:' + f.id }, 'Folder: ' + f.name));
   if ([...s.options].some((o) => o.value === cur)) s.value = cur;
@@ -3032,7 +3177,7 @@ async function deleteFromDevice(ids) {
   // photos are re-read once more after its prompt, at the point of no return (R4-D3).
   let spared = 0; const verified = [];
   for (const id of ids) { let m = null; try { m = await DB.get('meta', id); } catch {} if (m && m.status === 'trash') verified.push(id); else { spared++; if (m) { const lm = L.meta.get(id); if (lm) lm.status = m.status; } } }
-  ids = verified;
+  L.touch(); ids = verified;
   if (!ids.length) { UI.refreshAll(); if (spared) toast(`Nothing was deleted — ${spared} photo${spared === 1 ? ' is' : 's are'} no longer in the bin (restored in another tab?).`, 4500); return; }
   const byF = new Map(); const local = [];
   for (const id of ids) { const m = L.meta.get(id); if (m?.folder && L.folders.has(m.folder)) { if (!byF.has(m.folder)) byF.set(m.folder, []); byF.get(m.folder).push(m); } else local.push(id); }
@@ -3046,7 +3191,7 @@ async function deleteFromDevice(ids) {
       try { await d.removeEntry(m.name); ok++; removed.push(m.id); } catch (e) { console.warn(e); fail++; } } }
   let localGone = 0; // picked photos are only removed from Iris — under the same promise, re-checked just before their records go
   for (const id of local) { let sm = null; try { sm = await DB.get('meta', id); } catch {} if (sm && sm.status !== 'trash') { spared++; const lm = L.meta.get(id); if (lm) lm.status = sm.status; } else { removed.push(id); localGone++; } }
-  await DB.removeItems(removed); if (typeof Prep !== 'undefined' && Prep.forgetVote) removed.forEach((id) => Prep.forgetVote(id)); removed.forEach((id) => L.meta.delete(id)); L.rebuild(); Junk.cache = null; Junk.epoch++; Dups.groups = null;
+  L.touch(); await DB.removeItems(removed); if (typeof Prep !== 'undefined' && Prep.forgetVote) removed.forEach((id) => Prep.forgetVote(id)); removed.forEach((id) => L.meta.delete(id)); L.rebuild(); Junk.cache = null; Junk.epoch++; Dups.groups = null;
   UI.refreshAll(); toast((spared ? `${spared} photo${spared === 1 ? ' was' : 's were'} spared — no longer in the bin. ` : '') + (fail ? `Deleted ${ok}. ${fail} couldn’t be deleted (the browser or Android refused).` : ok ? `Deleted ${ok} photo${ok === 1 ? '' : 's'} from your phone.` + (localGone ? ` Removed ${localGone} from Iris.` : '') : localGone ? `Removed ${localGone} from Iris.` : 'Nothing was deleted.'), 4500);
 }
 
@@ -3090,7 +3235,7 @@ const Viewer = {
       // was re-fetched and decoded into a fresh entry in the meantime, the
       // stale catch must not evict the healthy copy it no longer owns.
       let decoded = true; try { await (np && typeof NatSized !== 'undefined' ? NatSized.stall(im.decode()) : im.decode()); } catch (e) { decoded = false; if (np) { if (this.cache.get(id) === c) this.cache.delete(id); if (/went silent/.test(e?.message || '')) Log.add('warn', 'the shell did not answer in time — the full-quality copy was not loaded', L.meta.get(id)?.name || id); return null; } } if (decoded && this._blinkTold) this._blinkTold.delete(id); c.im = im; return u; })();
-    this.cache.set(id, c); while (this.cache.size > 7) { const [k, o] = this.cache.entries().next().value; this.cache.delete(k); if (o.blob) o.p.then(() => o.url && URL.revokeObjectURL(o.url)); }
+    this.cache.set(id, c); while (this.cache.size > 5) { const [k, o] = this.cache.entries().next().value; this.cache.delete(k); if (o.blob) o.p.then(() => o.url && URL.revokeObjectURL(o.url)); }
     return c.p;
   },
   // Repeat discipline for the blink's word (R9-P1): the fetch-failure face
@@ -3120,7 +3265,7 @@ const Viewer = {
     // A show token guards every write below: rapid stepping interleaves shows, and only the
     // newest may touch the screen — otherwise the last thumb to RESOLVE wins it while Move to
     // bin / Share / Like act on this.i, a photo the user is not looking at (R2-I2).
-    const seq = (this._seq = (this._seq || 0) + 1);
+    const seq = (this._seq = (this._seq || 0) + 1); const quick = performance.now() - (this._at || -1e9) < 350; this._at = performance.now();
     let id = this.list[this.i]; let m = L.meta.get(id);
     if (!m) {
       // The current photo's record vanished mid-view (the indexer dropped a file deleted
@@ -3137,6 +3282,7 @@ const Viewer = {
     const d = new Date(m.mtime); $('#vTitle').textContent = `${m.name} · ${d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })} · ${m.w}×${m.h}` + (m.size ? ' · ' + fmtMB(m.size) : '');
     $('#vBin').textContent = m.status === 'trash' ? 'Restore' : 'Move to bin'; $('#vBin').classList.toggle('danger', m.status !== 'trash');
     $('#vPrev').style.visibility = this.i > 0 ? 'visible' : 'hidden'; $('#vNext').style.visibility = this.i < this.list.length - 1 ? 'visible' : 'hidden';
+    if (!this.cache.has(id) && quick) { await sleep(170); if (seq !== this._seq) return; } // flicking past (3.08): photos that are only passed over stay on their thumbnail; the full one is decoded where you stop
     const u = await this.full(id).catch(() => null); if (seq !== this._seq) return; $('#vFull').classList.toggle('hide', !!u); $('#vFull').textContent = /\.(heic|heif)$/i.test(L.meta.get(id)?.name || '') ? 'Best view' : 'Full quality';
     if (u && this.list[this.i] === id) img.src = u;
     for (const k of [1, -1, 2]) { const n = this.list[this.i + k]; if (n) this.warm(n); }
@@ -3354,7 +3500,7 @@ async function renderClean() {
   const tok = ++RT_.clean; const body = $('#cbody'); body.innerHTML = ''; UI.binCount();
   if (!L.count) { body.append(emptyLib()); return; }
   if (cTab === 'dup') {
-    if (!Dups.groups) { body.append(h('p', { class: 'sub' }, 'Looking for duplicates…')); await sleep(30); await Dups.find(); if (tok !== RT_.clean) return; body.innerHTML = ''; }
+    if (!Dups.groups) { body.append(h('p', { class: 'sub' }, 'Looking for duplicates…')); await sleep(30); await Dups.find(); await breathe(); if (tok !== RT_.clean) return; body.innerHTML = ''; if (!Dups.groups) return renderClean(); }
     // The view works on copies: ids with no record, or sitting in the bin, drop out (D-2). If the ★ best
     // is one of them, the best LIVE copy takes its place at the head of the copy — star, marks and counts
     // follow it — while the stored group is never rewritten (D-4/I-103).
@@ -3417,7 +3563,7 @@ async function renderClean() {
   }
 }
 /* ---------------- Bin (its own view, opened from the header) ---------------- */
-const binIds = () => L.ids.filter((id) => L.meta.get(id)?.status === 'trash');
+const binIds = () => L.trash().slice();
 const protectedN = (ids) => ids.filter((id) => { const m = L.meta.get(id); return /no[\s_-]*delete/i.test((L.folders.get(m?.folder)?.name || '') + '/' + (m?.path || []).join('/')); }).length;
 async function confirmDelete(ids) {
   const p = protectedN(ids);
@@ -3482,7 +3628,7 @@ function openJunk(k, ids) {
   const keep = new Set(); const gm = Junk.meta(k);
   Modal.open(h('div', {}, h('h2', {}, gm.icon + ' ' + gm.name), h('p', { class: 'sub' }, 'Everything marked ✕ goes to the bin. Tap a photo to keep it.'),
     h('div', { class: 'bar' }, h('button', { class: 'btn pri', onclick: async () => { const go2 = ids.filter((id) => !keep.has(id) && L.meta.has(id)); if (!(await setStatus(go2, 'trash'))) return; const moved = go2.filter((id) => L.meta.has(id)).length; Modal.close(true); renderClean(); toast(moved ? `${moved} moved to the bin` : 'Those photos are no longer in Iris — nothing was moved.'); } }, 'Move marked to bin'), h('button', { class: 'btn', onclick: () => Modal.close(true) }, 'Cancel')),
-    grid(ids, { loc: true, cls: () => ' mark', onTap: (id, t) => { if (keep.has(id)) keep.delete(id); else keep.add(id); t.classList.toggle('mark', !keep.has(id)); } })), true);
+    grid(ids, { loc: true, cls: (id) => (keep.has(id) ? '' : ' mark'), onTap: (id, t) => { if (keep.has(id)) keep.delete(id); else keep.add(id); t.classList.toggle('mark', !keep.has(id)); } })), true);
 }
 
 /* ---------------- Library view ---------------- */
@@ -3499,7 +3645,8 @@ async function renderLib() {
   const idx = h('div', { id: 'idxCard' }); b.append(idx); UI.renderIndex();
   const folders = h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h3', {}, 'Folders'));
   if (!L.folders.size) folders.append(h('p', {}, Folders.supported ? 'No folders yet. Pick one parent folder like DCIM or Pictures so you’re only asked once.' : 'This browser can’t open folders, so add photos directly instead.'));
-  for (const f of L.folders.values()) { const n = L.ids.filter((id) => L.meta.get(id)?.folder === f.id).length;
+  const perF = new Map(); for (const m of L.meta.values()) perF.set(m.folder, (perF.get(m.folder) || 0) + 1);
+  for (const f of L.folders.values()) { const n = perF.get(f.id) || 0;
     folders.append(h('div', { class: 'kv', style: 'align-items:center;gap:10px' }, h('div', { style: 'min-width:0;flex:1' }, h('div', { style: 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600' }, '📁 ' + f.name), h('div', { class: 'small', style: 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px' }, fmtN(n) + ' photos · ' + (f.lastScan ? 'checked ' + fmtAgo(f.lastScan) : 'not checked yet'))), h('span', { style: 'display:flex;gap:6px;align-items:center;flex:none' },
           (() => { const st = Indexer.curF === f ? 'Checking…' : (Indexer.later || []).includes(f) ? 'In line' : ''; return h('button', { class: 'btn sm', style: st ? 'opacity:.55' : '', onclick: () => Indexer.scan([f]) }, st || '↻ Check'); })(), h('button', { class: 'btn sm', onclick: async () => { if (await confirm2(`Remove ${f.name}?`, 'Iris forgets these photos. Your files stay exactly where they are.', 'Remove')) Folders.remove(f); } }, '✕')))); }
   // one line, no wrapping: short labels, equal-width columns; the folder trick that Edge ignores is hidden there
@@ -3536,7 +3683,7 @@ async function renderLib() {
     h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-top:10px' }, h('button', { class: 'btn sm pri', onclick: async () => { const r = await Log.report(); try { await navigator.clipboard.writeText(r); toast('Report copied. Paste it to Muse.'); } catch { if (navigator.share) navigator.share({ text: r }).catch(() => {}); else toast('Couldn’t copy.'); } } }, 'Copy report'), h('button', { class: 'btn sm', onclick: () => renderLib() }, 'Refresh'))));
   b.append(h('div', { class: 'card' }, h('h3', {}, 'Library'),
     h('div', { class: 'kv' }, h('span', {}, 'Photos understood'), h('span', {}, fmtN(L.count))),
-    h('div', { class: 'kv' }, h('span', {}, 'In the bin'), h('span', {}, fmtN(L.ids.filter((id) => L.meta.get(id)?.status === 'trash').length))),
+    h('div', { class: 'kv' }, h('span', {}, 'In the bin'), h('span', {}, fmtN(L.trash().length))),
     h('div', { class: 'kv' }, h('span', {}, 'Collections'), h('span', {}, fmtN(L.colls.size))),
     h('p', { class: 'small', style: 'margin-top:10px' }, 'Tips: search in any language, like “mi perro en la playa”. Add a minus to exclude: “beach -people”. Long-press a photo to select several.'),
     ...(Dups.dismissed.size ? [h('div', { style: 'margin-top:12px' }, h('button', { class: 'btn sm', onclick: () => { localStorage.removeItem('iris-dismissed'); Dups.dismissed.clear(); if (Dups._sync) Dups._sync = { base: new Set(), stored: false }; Dups.groups = null; toast('Hidden groups reset — Clean will regroup your duplicates.'); renderLib(); } }, 'Reset hidden groups'), h('span', { class: 'small', style: 'margin-left:8px' }, fmtN(Dups.dismissed.size) + ' duplicate groups are hidden for good (Keep all).'))] : []),
@@ -3569,8 +3716,9 @@ const UI = {
       else if (UI.pendingScan && L.folders.size) ban.append(h('div', { class: 'banner' }, h('span', {}, `Paused at ${fmtN(L.count)} photos because Iris was closed or reloaded.`), h('span', { class: 'sp' }), h('button', { class: 'btn sm pri', onclick: () => Indexer.scan([...L.folders.values()]) }, 'Continue')));
       else if (L.count && L.folders.size && [...L.folders.values()].some((f) => Date.now() - (f.lastScan || 0) > 864e5)) ban.append(h('div', { class: 'banner' }, h('span', {}, 'New photos since last time?'), h('span', { class: 'sp' }), h('button', { class: 'btn sm pri', onclick: () => Indexer.scan([...L.folders.values()]) }, 'Check now'))); }
   },
-  newChip() { if (cur !== 'search' || S.q) return; const shown = $('#sres .grid')?._ids?.length || 0; const n = L.live().length - shown; let c = $('#newChip'); if (n <= 0) { c?.remove(); return; } if (!c) { c = h('button', { id: 'newChip', class: 'chip on', onclick: () => { c.remove(); renderSearch(); $('#main').scrollTop = 0; } }); $('#sbar').append(h('span', { class: 'sp' }), c); } c.textContent = `↻ ${fmtN(n)} new`; },
-  binCount() { const n = binIds().length; $('#binN').textContent = n ? (n > 999 ? '999+' : String(n)) : ''; },
+  newChip() { if (cur !== 'search' || S.q) return; const shown = $('#sres .grid')?._ids?.length || 0; const n = L.liveN - shown; let c = $('#newChip'); if (n <= 0) { c?.remove(); return; } if (!c) { c = h('button', { id: 'newChip', class: 'chip on', onclick: () => { c.remove(); renderSearch(); $('#main').scrollTop = 0; } }); $('#sbar').append(h('span', { class: 'sp' }), c); } c.textContent = `↻ ${fmtN(n)} new`; },
+  binCount() { const n = L.trash().length; $('#binN').textContent = n ? (n > 999 ? '999+' : String(n)) : ''; },
+  refreshSoon() { if (!this._rsT) this._rsT = setTimeout(() => { this._rsT = 0; if (performance.now() - lastTouch < 1500) return this.refreshSoon(); this.refreshLight(); }, 3000); }, // for background work (3.08): at most one redraw every few seconds, and never under a finger
   refreshLight() { cancelTilePresses(); if (cur === 'search' && !S.q && !$('#viewer').classList.contains('on') && $('#main').scrollTop < 200) renderSearch(); this.binCount(); },
   refreshAll() { cancelTilePresses(); Dups.groups = null; renderSearchChips(); renderPickSrc(); if (cur === 'search') S.q ? runSearch() : renderSearch(); if (cur === 'clean' && !Compare.live) renderClean(); if (cur === 'coll') renderColl(); if (cur === 'lib') renderLib(); if (cur === 'bin') renderBin(); this.binCount(); }, // Clean is not rebuilt under a standing Compare (R4-I7): a rebuild would hand every row a FRESH marks set while Compare edits the old one — its verdicts silently discarded, the visible row still promising the pre-marks. The deferred rebuild lands on the next navigation or refresh, with Compare's set still the row's own.
 };
@@ -3923,13 +4071,13 @@ async function swNoteAudit() {
   DB.onBlocked = () => { if (openSlow && DB.blockedError) bootRecovery(DB.blockedError); };
   const slowTimer = setTimeout(() => { openSlow = true; if (DB.blockedError) { bootRecovery(DB.blockedError); openP.then(() => location.reload(), () => {}); return; } const e = new Error('the index is taking a long time to open'); e.slow = true; bootRecovery(e); openP.then(() => location.reload(), () => {}); const retry = setInterval(() => { DB.open().then(() => { clearInterval(retry); location.reload(); }, () => {}); }, 10000); openP.then(() => clearInterval(retry), () => clearInterval(retry)); }, 6000);
   try { await openP; clearTimeout(slowTimer); if (openSlow) return; } catch (e) { clearTimeout(slowTimer); if (openSlow) return; bootRecovery(e); return; }
-  const metas = new Map(await DB.all('meta')); const vecs = await DB.all('vecs');
+  const metas = new Map(await DB.all('meta')); L.reserve(metas.size);
   // A stored vector that is not exactly one model's worth of bytes is damaged goods
   // (a pre-2.66 restore could install one): skip it and say so, never throw — this loop
   // sits outside the DB.open recovery, so a throw here was a permanent zombie shell
   // (R3-D1, defence in depth). The skipped record stays out of L, so the orphan sweep
   // below disposes of it and the photo is understood again at its next folder check.
-  for (const [id, buf] of vecs) { const m = metas.get(id); if (!m) continue; if (!buf || buf.byteLength !== DIM * 4) { Log.add('ERR', 'a stored photo vector was damaged and was left out; it will be understood again when its folder is checked', id); continue; } L.add(m, new Float32Array(buf)); }
+  await DB.each('vecs', (vecs) => { for (const [id, buf] of vecs) { const m = metas.get(id); if (!m) continue; if (!buf || buf.byteLength !== DIM * 4) { Log.add('ERR', 'a stored photo vector was damaged and was left out; it will be understood again when its folder is checked', id); continue; } L.add(m, new Float32Array(buf)); } }); // block by block (3.08): the vectors of a big library are never all in memory twice
   for (const [id, f] of await DB.all('folders')) { if (f.handle?.__native) Object.setPrototypeOf(f.handle, NDir.prototype); L.folders.set(id, f); }
   if (NATIVE && !Nat.has()) Nat.ask();
   for (const [id, c] of await DB.all('colls')) L.colls.set(id, c);
@@ -3956,13 +4104,19 @@ async function swNoteAudit() {
   Backup.on = !!(await DB.get('kv', 'adoptPool'));
   UI.pendingScan = !!(await DB.get('kv', 'pendingScan'));
   { const smp = L.ids.filter((id) => id.startsWith('sample:')); if (smp.length) { await DB.removeItems(smp); smp.forEach((id) => L.meta.delete(id)); L.rebuild(); Log.add('info', 'removed sample photos', smp.length); } } // samples are gone for good
-  await sweepOrphans(); // durable half-records (meta without vec, vec without meta) never load into L, and nothing else can ever delete them (R2-D7)
   renderSearchChips(); renderSearch(); renderPickSrc(); UI.binCount(); UI.renderIndex();
+  await sweepOrphans(); // after the first paint (3.08) — every candidate is re-judged in its own transaction, so nothing on screen depends on it; durable half-records (meta without vec, vec without meta) never load into L, and nothing else can ever delete them (R2-D7)
   const rot = ['Describe a photo…', 'golden hour at the beach', 'mi perro durmiendo', 'birthday cake with candles', 'old books on a table', 'beach -people'];
   let ri = 0; setInterval(() => { if (!S.img && document.activeElement !== $('#q')) $('#q').placeholder = rot[ri++ % rot.length]; }, 3500);
   $('#obVer').textContent = VER + (NATIVE ? ' · Android app' : '');
   if (!localStorage.getItem('iris-ob') && !L.count) $('#onboard').classList.add('on');
-  if (await AI.cached()) { AI.setPill('busy', 'Starting AI…'); AI.load().catch(() => UI.renderIndex()); } else AI.setPill('', L.count ? 'AI not downloaded' : 'AI not loaded');
+  if (await AI.cached()) { AI.setPill('busy', 'Starting AI…');
+    /* Starting the model keeps the GPU busy for seconds, and it used to begin in the same breath as the
+       first scroll (3.08). It now waits for a quiet moment — at most 8 s — unless the search box or
+       anything else asks for the AI first (ensureAI loads it on the spot). */
+    let asked = false; $('#q').addEventListener('focus', () => { asked = true; }, { once: true }); const t0 = performance.now();
+    while (!asked && !AI.emb && !AI._loading && performance.now() - t0 < 8000 && (performance.now() - t0 < 1000 || performance.now() - lastTouch < 1500)) await sleep(150);
+    if (!(await AI.cached())) { if (!AI.emb) AI.setPill('', 'AI not downloaded'); } else AI.load().catch(() => UI.renderIndex()); } else AI.setPill('', L.count ? 'AI not downloaded' : 'AI not loaded');
 })();
 </script>
 </body>

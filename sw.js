@@ -1,6 +1,6 @@
 // Iris service worker: app shell + MediaPipe runtime cached for offline use.
 // The AI model itself is cached by the app in the 'iris-model' cache.
-const VERSION = 'iris-v122';
+const VERSION = 'iris-v123';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-180.png', './ai-worker.js', './prep-worker.js'];
 
 self.addEventListener('install', (e) => {
@@ -139,9 +139,15 @@ self.addEventListener('fetch', (e) => {
     // by install's precache alone (a shell file that missed its precache could never
     // be cached by a later fetch — offline, it stayed missing forever). The write is
     // waitUntil-registered and its failures are reported to the page.
-    e.respondWith(fetch(e.request, { cache: 'no-cache' }).then((res) => {
+    // The network gets a head start, not a veto (3.08): on a weak signal the page used to
+    // stay blank until the request gave up. After 2.5 s the cached copy opens the app, and
+    // the answer, when it comes, still refreshes the cache for the next launch.
+    const net = fetch(e.request, { cache: 'no-cache' }).then((res) => {
       if (res.ok) { const copy = res.clone(); e.waitUntil(caches.open(VERSION).then((c) => c.put(e.request, copy)).catch(() => notePutFail(e.request.url))); }
       return res;
-    }).catch(() => caches.match(e.request).then((r) => r || caches.match('./index.html'))));
+    });
+    e.waitUntil(net.then(() => {}, () => {}));
+    const late = new Promise((r) => setTimeout(r, 2500)).then(() => caches.match(e.request)).then((r) => r || net);
+    e.respondWith(Promise.race([net, late]).catch(() => caches.match(e.request).then((r) => r || caches.match('./index.html'))));
   }
 });

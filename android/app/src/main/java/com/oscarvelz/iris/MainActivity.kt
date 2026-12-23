@@ -85,6 +85,9 @@ class MainActivity : Activity() {
         if (r.url.host != "iris.native") return null
         val hdr = mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "no-store")
         val p = r.url.getQueryParameter("p")
+        // The folder listing, off the page's thread (web 3.08): the bridge call blocks the whole UI while
+        // Android reads thousands of file attributes; this runs on the WebView's own request thread.
+        if (r.url.path == "/l") return WebResourceResponse("application/json", "utf-8", 200, "OK", hdr, ByteArrayInputStream(bridge.list(p ?: "").toByteArray()))
         val f = p?.let { File(it) }
         if (f == null || !inside(f.path) || !f.isFile)
             return WebResourceResponse("text/plain", "utf-8", 404, "Not found", hdr, ByteArrayInputStream(ByteArray(0)))
